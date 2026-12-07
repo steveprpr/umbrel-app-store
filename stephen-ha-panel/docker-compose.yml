@@ -1,0 +1,52 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: stephen-ha-panel_web_1
+      APP_PORT: 80
+      # The iPad can't sign in to Umbrel, so the panel is served without Umbrel auth.
+      # It only shows a read-only picture of the dashboard; the HA token never leaves the renderer.
+      PROXY_AUTH_ADD: "false"
+
+  web:
+    image: nginx:1.27-alpine
+    restart: on-failure
+    volumes:
+      - ${APP_DATA_DIR}/app/index.html:/usr/share/nginx/html/index.html:ro
+      - ${APP_DATA_DIR}/app/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - renderer
+
+  renderer:
+    image: sibbl/hass-lovelace-kindle-screensaver:1.2.0@sha256:ff028ef3b46c67717a4a8a7cfbbbc6a40c907b47b9df82151f255ea7e6b0c614
+    restart: on-failure
+    # The token is read from a file on the server (created by hand, never in this repo).
+    entrypoint: []
+    command:
+      - sh
+      - -c
+      - >-
+        while [ ! -s /secrets/ha_token ]; do echo "waiting for ${APP_DATA_DIR}/data/ha_token"; sleep 30; done;
+        export HA_ACCESS_TOKEN="$$(cat /secrets/ha_token)";
+        cd /app && exec npm start
+    environment:
+      - TZ=America/New_York
+      - HA_BASE_URL=http://192.168.10.10:8123
+      - HA_SCREENSHOT_URL=/ipad-energy/0?kiosk
+      - LANGUAGE=en
+      - CRON_JOB=* * * * *
+      - RENDERING_SCREEN_WIDTH=1024
+      - RENDERING_SCREEN_HEIGHT=768
+      - RENDERING_DELAY=3000
+      - RENDERING_TIMEOUT=30000
+      - PREFERS_COLOR_SCHEME=dark
+      - COLOR_MODE=TrueColor
+      - IMAGE_FORMAT=png
+      - ROTATION=0
+      - SCALING=1
+      - REMOVE_GAMMA=false
+      - DITHER=false
+    volumes:
+      # Whole folder, not the file: a missing file would be created as a directory.
+      - ${APP_DATA_DIR}/data:/secrets:ro
