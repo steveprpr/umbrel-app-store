@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -673,10 +673,12 @@ def describe_parsed(p, picks, hide_library):
         if 10762 in g and 10762 not in p["genres"]:
             score[rid] *= 0.35
     ranked = sorted(score, key=lambda i: -score[i])
-    items = []
+    items, hidden = [], []
     for rid in ranked:
         c = card(by_id[rid], " · ".join(why.get(rid, [])[:2]))
         if hide_library and c["status"] in (2, 3, 4, 5):
+            if len(hidden) < 8 and len(items) < 20:  # strong matches you already have, named on the page
+                hidden.append(c["name"])
             continue
         items.append(c)
         if len(items) >= 60:
@@ -699,7 +701,8 @@ def describe_parsed(p, picks, hide_library):
         understood.append("rated 7.5+")
     unused = [t_ for t_ in terms if not any(t_.lower() == (n or "").lower() for n in kw_names)]
     missed = []  # unmatched names were retried as themes above
-    return {"items": items, "understood": understood, "unmatched": unused, "missedTitles": missed}
+    return {"items": items, "understood": understood, "unmatched": unused, "missedTitles": missed,
+            "hiddenOwned": hidden}
 
 
 # ---------------------------------------------------------------- optional: an AI model reads the description

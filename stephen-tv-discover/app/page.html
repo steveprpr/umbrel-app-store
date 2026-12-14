@@ -275,6 +275,7 @@ async function runDescribe() {
     s += r.engine.startsWith("ai:") ? ` (AI: ${r.engine.slice(3)})` : r.engine !== "words" ? ` (${r.engine})` : "";
     if (r.missedTitles.length) s += ` Couldn't find a show called: ${r.missedTitles.join(", ")}.`;
     if (r.unmatched.length && !r.engine.startsWith("ai:")) s += ` Ignored: ${r.unmatched.join(", ")}.`;
+    if (r.hiddenOwned && r.hiddenOwned.length) s += ` Already yours (hidden): ${r.hiddenOwned.join(", ")}.`;
     $("#dUnderstood").textContent = s;
     fill($("#dGrid"), r.items, "No matches. Try fewer or broader words.");
   } catch (e) { $("#dGrid").innerHTML = `<div class="empty">Couldn't search: ${esc(e.message)}</div>`; }
