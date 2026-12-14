@@ -12,19 +12,20 @@ services:
     restart: on-failure
     # Umbrel updates replace only this compose file and the manifest, never app/ files, so each
     # version fetches its script from this repo at a pinned commit and checks its SHA-256.
-    # If GitHub can't be reached, it falls back to the copy installed in app/ (may be older).
+    # Live mode: if GitHub can't be reached or the hash is wrong, it exits and Docker retries,
+    # rather than running the old copy installed in app/ (0.1.0, without the post-move path fix).
     command:
       - sh
       - -c
       - >-
-        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/31390ab5841a113021cb6225e56123f054da902e/stephen-media-archiver/app/archiver.py"
-        && echo "ca88bf943dcac0628025110d8f6ed998693ce67a97466fe343071b6af46c91f4  /tmp/archiver.py" | sha256sum -c - >/dev/null;
+        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/414dfb8058144f7f95042296555d72f4a1451d88/stephen-media-archiver/app/archiver.py"
+        && echo "bb401b696ae32169f0a66ebdc3287e4f73f1bb86a697e8121672a2d93b4e76dc  /tmp/archiver.py" | sha256sum -c - >/dev/null;
         then exec python -u /tmp/archiver.py;
-        else echo "WARNING: pinned download failed or hash mismatch; running installed copy"; exec python -u /app/archiver.py; fi
+        else echo "ERROR: pinned download failed or hash mismatch; not starting (retrying)"; sleep 60; exit 1; fi
     environment:
       - TZ=America/New_York
-      # Plans and reports only. Set to "false" (and bump the app version) to let it move files.
-      - DRY_RUN=true
+      # Live since 0.3.0: moves files. Set to "true" (and bump the app version) for plans and reports only.
+      - DRY_RUN=false
       - TRIGGER_FREE_GB=300
       - TARGET_FREE_GB=400
       - MAX_GB_PER_RUN=40

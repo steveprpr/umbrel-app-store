@@ -4,14 +4,13 @@ name: Media Archiver
 tagline: Moves idle movies and shows to the USB archive, keeping watch status
 icon: https://getumbrel.github.io/umbrel-apps-gallery/radarr/icon.svg
 category: media
-version: "0.2.2"
+version: "0.3.0"
 port: 8787
 description: >-
   Nightly job for Stephen's media stack. When the internal drive runs low, it picks
   movies and ended series nobody has watched recently, fetches subtitles through Bazarr,
   asks Radarr/Sonarr to move them to the WD USB Media Archive (/archive), then restores
-  each Jellyfin user's watched and resume status. Starts in dry-run mode: it only reports
-  what it would move. Status page shows the last run and every title's status.
+  each Jellyfin user's watched and resume status. Status page shows the last run and every title's status.
   Tag a movie or series "keep" in Radarr/Sonarr to exclude it.
 developer: Stephen
 website: ""
@@ -21,6 +20,7 @@ repo: https://github.com/steveprpr/umbrel-app-store
 support: https://github.com/steveprpr/umbrel-app-store/issues
 gallery: []
 releaseNotes: >-
+  0.3.0: live mode (DRY_RUN=false): it now moves files, up to 40 GB a night, only when internal free space drops below 300 GB. No longer falls back to the old installed script if the pinned download fails.
   0.2.2: fetches its script from GitHub at a pinned commit with a SHA-256 check, because Umbrel updates do not replace app files; URLs with query strings fixed. 0.2.0: /metrics page for Home Assistant (disk space, Sonarr/Radarr health and queues); after a move, fixes the app path if Radarr/Sonarr left it pointing at the old folder; skips a night while a move is running; nightly limit 40 GB (USB is ~2 MB/s). Still dry run.
 dependencies:
   - stephen-radarr
