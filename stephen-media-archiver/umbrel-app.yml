@@ -4,7 +4,7 @@ name: Media Archiver
 tagline: Moves idle movies and shows to the USB archive, keeping watch status
 icon: https://getumbrel.github.io/umbrel-apps-gallery/radarr/icon.svg
 category: media
-version: "0.4.0"
+version: "0.4.1"
 port: 8787
 description: >-
   Nightly job for Stephen's media stack. When the internal drive runs low, it picks
@@ -22,6 +22,7 @@ repo: https://github.com/steveprpr/umbrel-app-store
 support: https://github.com/steveprpr/umbrel-app-store/issues
 gallery: []
 releaseNotes: >-
+  0.4.1: when space is needed, archives the oldest titles first (movies by release date, series by when they last aired), then the longest idle; the status page shows a Released column.
   0.4.0: download watchdog. Every 30 minutes, a torrent that is running with no progress for 6 hours, or has made no progress at all for 72 hours, is removed from qBittorrent and blocklisted, and Sonarr/Radarr search for another release. Paused torrents are left alone. New Home Assistant metrics: download_queue_idle_hours, downloads_stalled, downloads_removed_24h.
   0.3.0: live mode (DRY_RUN=false): it now moves files, up to 40 GB a night, only when internal free space drops below 300 GB. No longer falls back to the old installed script if the pinned download fails. New: Sonarr tag rollingN keeps only the newest N episodes of a series (older ones are unmonitored and deleted, except any someone is part-way through).
   0.2.2: fetches its script from GitHub at a pinned commit with a SHA-256 check, because Umbrel updates do not replace app files; URLs with query strings fixed. 0.2.0: /metrics page for Home Assistant (disk space, Sonarr/Radarr health and queues); after a move, fixes the app path if Radarr/Sonarr left it pointing at the old folder; skips a night while a move is running; nightly limit 40 GB (USB is ~2 MB/s). Still dry run.
