@@ -3,7 +3,11 @@
 WD USB archive through Radarr/Sonarr, keeping Jellyfin watch status.
 
 Standard library only. Runs a nightly job and serves a small status page.
-Starts in DRY_RUN mode: it plans and reports, but moves nothing.
+With DRY_RUN=true it plans and reports, but moves and deletes nothing.
+
+Rolling episodes: a Sonarr series tagged rollingN (e.g. rolling5) keeps only its newest N
+aired episodes. Older episodes are unmonitored and their files deleted through Sonarr,
+unless someone is part-way through one. The keep tag overrides it.
 """
 import datetime as dt
 import glob
@@ -35,6 +39,7 @@ ARCHIVE_RESERVE_GB = float(env("ARCHIVE_RESERVE_GB", "150"))
 MOVIE_MIN_DAYS = int(env("MOVIE_MIN_DAYS", "60"))
 SERIES_MIN_DAYS = int(env("SERIES_MIN_DAYS", "90"))
 KEEP_TAG = env("KEEP_TAG", "keep").lower()
+ROLLING_RE = re.compile(r"^rolling(\d+)$")
 RUN_AT = env("RUN_AT", "03:30")
 PORT = int(env("PORT", "8080"))
 VERSION = "0.3.0"
@@ -135,6 +140,9 @@ class Arr:
 
     def post(self, p, body):
         return http("POST", f"{self.url}/api/v3/{p}", self.h, body)
+
+    def delete(self, p):
+        return http("DELETE", f"{self.url}/api/v3/{p}", self.h)
 
     def free_gb(self, path):
         for d in self.get("diskspace"):
@@ -319,6 +327,69 @@ def plan(radarr, sonarr, watch, now, report):
     return cands
 
 
+def rolling(sonarr, watch, now, report):
+    """Series tagged rollingN: keep the newest N aired episodes, unmonitor and delete older ones."""
+    windows = {}
+    for t in sonarr.get("tag"):
+        m = ROLLING_RE.match(t["label"].lower())
+        if m and int(m.group(1)) > 0:
+            windows[t["id"]] = int(m.group(1))
+    if not windows:
+        return
+    keep = sonarr.tag_ids(KEEP_TAG)
+    for s in sonarr.get("series"):
+        ns = [windows[t] for t in s.get("tags", []) if t in windows]
+        if not ns:
+            continue
+        n = min(ns)
+        entry = {"title": s["title"], "keep_newest": n, "deleted": [], "unmonitored": 0,
+                 "kept_in_progress": [], "gb_freed": 0.0}
+        report["rolling"].append(entry)
+        if keep & set(s.get("tags", [])):
+            entry["note"] = f"also tagged '{KEEP_TAG}'; left alone"
+            log(report, f"Rolling: {s['title']} is also tagged '{KEEP_TAG}'; skipped")
+            continue
+        eps = sonarr.get(f"episode?seriesId={s['id']}")
+        aired = [e for e in eps if e.get("seasonNumber", 0) > 0
+                 and (e.get("hasFile") or (parse_date(e.get("airDateUtc")) or now) < now)]
+        aired.sort(key=lambda e: (e["seasonNumber"], e["episodeNumber"]))
+        window_ids = {e["id"] for e in aired[-n:]}
+        old = [e for e in aired if e["id"] not in window_ids]
+        files = {f["id"]: f for f in sonarr.get(f"episodefile?seriesId={s['id']}")}
+        # A file can hold several episodes; delete it only if none of them is in the window.
+        file_eps = {}
+        for e in eps:
+            if e.get("hasFile") and e.get("episodeFileId") in files:
+                file_eps.setdefault(e["episodeFileId"], []).append(e)
+        to_delete, protected = [], set()
+        for fid, fe in file_eps.items():
+            if any(e["id"] in window_ids or e.get("seasonNumber", 0) == 0 for e in fe):
+                continue
+            label = ", ".join(f"S{e['seasonNumber']:02d}E{e['episodeNumber']:02d}" for e in fe)
+            _, prog = activity([jf_path(files[fid]["path"])], watch)
+            if prog:
+                entry["kept_in_progress"].append(label)
+                protected.update(e["id"] for e in fe)
+                continue
+            to_delete.append((fid, label))
+        unmon = [e["id"] for e in old if e.get("monitored") and e["id"] not in protected]
+        gb_del = sum(files[fid].get("size", 0) for fid, _ in to_delete) / GB
+        entry.update(unmonitored=len(unmon), deleted=[l for _, l in to_delete], gb_freed=round(gb_del, 1))
+        if not unmon and not to_delete:
+            continue
+        verb = "[dry run] would unmonitor" if DRY_RUN else "Unmonitoring"
+        log(report, f"Rolling {n}: {s['title']}: {verb} {len(unmon)} older episodes, "
+                    f"delete {len(to_delete)} files ({gb_del:.1f} GB)"
+                    + (f"; kept part-way {', '.join(entry['kept_in_progress'])}" if entry["kept_in_progress"] else ""))
+        if DRY_RUN:
+            continue
+        if unmon:
+            sonarr.put("episode/monitor", {"episodeIds": unmon, "monitored": False})
+        for fid, label in to_delete:
+            sonarr.delete(f"episodefile/{fid}")
+        log(report, f"  deleted {', '.join(l for _, l in to_delete) or 'nothing'}")
+
+
 MOVE_CMDS = ("MoveMovie", "MoveSeries", "BulkMoveMovie", "BulkMoveSeries")
 
 
@@ -419,7 +490,7 @@ def run_job(trigger="schedule"):
     state["running"] = True
     now = dt.datetime.now(dt.timezone.utc)
     report = {"started": now.isoformat(), "trigger": trigger, "dry_run": DRY_RUN,
-              "log": [], "moved": [], "candidates": [], "error": None}
+              "log": [], "moved": [], "candidates": [], "rolling": [], "error": None}
     try:
         radarr = Arr(RADARR_URL, read_xml_key(RADARR_CONFIG))
         sonarr = Arr(SONARR_URL, read_xml_key(SONARR_CONFIG))
@@ -439,6 +510,10 @@ def run_job(trigger="schedule"):
             log(report, "A Radarr/Sonarr move is already running; skipping tonight")
             return
         watch = snapshot_watch(jf, report)
+        try:
+            rolling(sonarr, watch, now, report)
+        except Exception as e:
+            log(report, f"Rolling episodes step failed ({e}); continuing with archiving")
         cands = plan(radarr, sonarr, watch, now, report)
         report["candidates"] = cands
         eligible = [c for c in cands if c["eligible"]]
@@ -591,7 +666,8 @@ table{{border-collapse:collapse;width:100%;font-size:13px}}td,th{{border-bottom:
 button{{font-size:15px;padding:6px 12px}}</style></head><body>
 <h2>Media Archiver <small style="color:#888">v{VERSION}</small></h2><p><b>Mode:</b> {mode}<br><b>Rules:</b> act when internal free &lt; {TRIGGER_FREE_GB:.0f} GB, free up to {TARGET_FREE_GB:.0f} GB,
 max {MAX_GB_PER_RUN:.0f} GB/night; movies idle &ge; {MOVIE_MIN_DAYS} days; ended series idle &ge; {SERIES_MIN_DAYS} days;
-tag <code>{html.escape(KEEP_TAG)}</code> in Radarr/Sonarr = never archive.<br>
+tag <code>{html.escape(KEEP_TAG)}</code> in Radarr/Sonarr = never archive;
+Sonarr tag <code>rollingN</code> (e.g. rolling5) = keep only the newest N episodes.<br>
 <b>Next scheduled run:</b> {state.get('next_run') or '-'} {'<b>(running now)</b>' if state['running'] else ''}</p>
 <form method="post" action="run"><button>Run now{' (dry run)' if DRY_RUN else ''}</button></form>"""]
     if not r:
@@ -601,7 +677,15 @@ tag <code>{html.escape(KEEP_TAG)}</code> in Radarr/Sonarr = never archive.<br>
         out.append(f"""<h3>Last run</h3><p>{html.escape(r['started'][:16].replace('T', ' '))} UTC ({html.escape(r['trigger'])}),
 internal free {r.get('internal_free_gb', '?')} GB, archive free {r.get('archive_free_gb', '?')} GB,
 planned {r.get('planned_gb', 0)} GB, moved {len(r.get('moved', []))} titles.</p>{err}""")
-        out.append("<table><tr><th>Title</th><th>Type</th><th>Size GB</th><th>Frees GB</th><th>Idle days</th><th>Last played</th><th>Status</th></tr>")
+        if r.get("rolling"):
+            out.append("<h3>Rolling episodes</h3><table><tr><th>Series</th><th>Keep newest</th>"
+                       "<th>Deleted</th><th>GB</th><th>Unmonitored</th><th>Kept (part-way)</th></tr>")
+            for e in r["rolling"]:
+                out.append(f"<tr><td>{html.escape(e['title'])}</td><td>{e['keep_newest']}</td>"
+                           f"<td>{html.escape(', '.join(e['deleted']) or e.get('note', '-'))}</td><td>{e['gb_freed']}</td>"
+                           f"<td>{e['unmonitored']}</td><td>{html.escape(', '.join(e['kept_in_progress']) or '-')}</td></tr>")
+            out.append("</table>")
+        out.append("<h3>Archive</h3><table><tr><th>Title</th><th>Type</th><th>Size GB</th><th>Frees GB</th><th>Idle days</th><th>Last played</th><th>Status</th></tr>")
         for c in r.get("candidates", []):
             status = ("<b>planned</b>" if c.get("planned") else "eligible") if c["eligible"] \
                 else html.escape(c.get("why_not") or "")
