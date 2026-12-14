@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -111,7 +111,8 @@ def seerr(method, path, params=None, body=None, ttl=CACHE_TTL):
     """Call Seerr's API. GETs are cached for ttl seconds."""
     if params:
         params = {k: v for k, v in params.items() if v not in (None, "")}
-        path = path + "?" + urllib.parse.urlencode(params)
+        # Seerr rejects "+" for spaces and other reserved characters, so percent-encode everything.
+        path = path + "?" + urllib.parse.urlencode(params, quote_via=lambda v, *a, **k: urllib.parse.quote(v, safe=""))
     key = path
     if method == "GET" and ttl:
         with _cache_lock:
@@ -155,7 +156,7 @@ def safe(fn, *a, **kw):
 
 # ---------------------------------------------------------------- shaping results
 
-STATUS_LABEL = {2: "Requested", 3: "Downloading", 4: "Partly in library", 5: "In library",
+STATUS_LABEL = {2: "Requested", 3: "Requested", 4: "Partly in library", 5: "In library",
                 6: "Blocklisted", 7: "Deleted"}
 
 
@@ -214,13 +215,13 @@ def rows():
         "trending_week2": lambda: seerr("GET", "/discover/trending", {"mediaType": "tv", "timeWindow": "week", "page": 2}),
         "new": lambda: seerr("GET", "/discover/tv", {
             "sortBy": "popularity.desc", "firstAirDateGte": iso(today - dt.timedelta(days=120)),
-            "firstAirDateLte": iso(today), "voteCountGte": 5}),
+            "firstAirDateLte": iso(today), "voteCountGte": 25}),
         "airing": lambda: seerr("GET", "/discover/tv", {
             "sortBy": "popularity.desc", "status": "0", "firstAirDateGte": iso(today - dt.timedelta(days=3 * 365)),
             "voteCountGte": 50}),
         "acclaimed": lambda: seerr("GET", "/discover/tv", {
             "sortBy": "vote_average.desc", "firstAirDateGte": iso(today - dt.timedelta(days=365)),
-            "voteCountGte": 150}),
+            "voteCountGte": 250}),
         "upcoming": lambda: seerr("GET", "/discover/tv/upcoming"),
     }
     with ThreadPoolExecutor(8) as ex:
