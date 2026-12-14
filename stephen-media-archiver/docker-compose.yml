@@ -18,8 +18,8 @@ services:
       - sh
       - -c
       - >-
-        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/9204301e4f7c179a46f48e9022b582aafd7f0f16/stephen-media-archiver/app/archiver.py"
-        && echo "c28248c62aac48df88bb07802ea41d70609cc794604f96a1535ba819a5fa52a4  /tmp/archiver.py" | sha256sum -c - >/dev/null;
+        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/9b4559813e51903224091c8788fa13ea55cec11f/stephen-media-archiver/app/archiver.py"
+        && echo "f5c8c9856491b99bdafcaa83ed39cc2ae64bca98ecb5f802355415730f9b638e  /tmp/archiver.py" | sha256sum -c - >/dev/null;
         then exec python -u /tmp/archiver.py;
         else echo "ERROR: pinned download failed or hash mismatch; not starting (retrying)"; sleep 60; exit 1; fi
     environment:
@@ -34,6 +34,12 @@ services:
       - SERIES_MIN_DAYS=90
       - KEEP_TAG=keep
       - RUN_AT=03:30
+      # Download watchdog (0.4.0): removes + blocklists stuck torrents so Sonarr/Radarr pick another release.
+      - WATCH_EVERY_MIN=30
+      - STALL_HOURS=6
+      - NO_PROGRESS_HOURS=72
+      - WATCH_MAX_REMOVALS=10
+      - WATCH_DRY_RUN=false
     volumes:
       - ${APP_DATA_DIR}/app:/app:ro
       - ${APP_DATA_DIR}/data:/data
