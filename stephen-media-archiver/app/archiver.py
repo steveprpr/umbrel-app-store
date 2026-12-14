@@ -37,7 +37,7 @@ SERIES_MIN_DAYS = int(env("SERIES_MIN_DAYS", "90"))
 KEEP_TAG = env("KEEP_TAG", "keep").lower()
 RUN_AT = env("RUN_AT", "03:30")
 PORT = int(env("PORT", "8080"))
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 RADARR_URL = env("RADARR_URL", "http://stephen-radarr_server_1:7878")
 SONARR_URL = env("SONARR_URL", "http://stephen-sonarr_server_1:8989")
