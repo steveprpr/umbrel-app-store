@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.4"
+VERSION = "0.2.0"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -160,16 +160,19 @@ STATUS_LABEL = {2: "Requested", 3: "Requested", 4: "Partly in library", 5: "In l
                 6: "Blocklisted", 7: "Deleted"}
 
 
-def card(r, why=None):
+def card(r, why=None, kind=None):
     mi = r.get("mediaInfo") or {}
     status = mi.get("status") or 0
     if status == 7:
         status = 0  # deleted from the library: requestable again
+    kind = kind or ("movie" if (r.get("mediaType") == "movie" or ("title" in r and "name" not in r)) else "tv")
+    date = (r.get("releaseDate") if kind == "movie" else r.get("firstAirDate")) or ""
     return {
         "id": r.get("id"),
-        "name": r.get("name") or r.get("originalName") or "?",
-        "year": (r.get("firstAirDate") or "")[:4],
-        "firstAirDate": r.get("firstAirDate") or "",
+        "kind": kind,
+        "name": r.get("title") or r.get("name") or r.get("originalTitle") or r.get("originalName") or "?",
+        "year": date[:4],
+        "firstAirDate": date,
         "overview": r.get("overview") or "",
         "poster": r.get("posterPath"),
         "backdrop": r.get("backdropPath"),
@@ -192,6 +195,21 @@ def cards(results, why=None, hide_library=False, exclude=()):
     out, seen = [], set(exclude)
     for r in tv_only(results):
         c = card(r, why)
+        if c["id"] in seen or not c["poster"]:
+            continue
+        if hide_library and c["status"] in (2, 3, 4, 5):
+            continue
+        seen.add(c["id"])
+        out.append(c)
+    return out
+
+
+def movie_cards(results, why=None, hide_library=False, exclude=()):
+    out, seen = [], set(exclude)
+    for r in results or []:
+        if (r.get("mediaType") or "movie") != "movie":
+            continue
+        c = card(r, why, "movie")
         if c["id"] in seen or not c["poster"]:
             continue
         if hide_library and c["status"] in (2, 3, 4, 5):
@@ -235,6 +253,97 @@ def rows():
         {"title": "Best rated from the last year", "items": cards(res["acclaimed"])},
         {"title": "Premiering soon", "items": cards(res["upcoming"])},
     ]
+
+
+def movie_rows():
+    today = dt.date.today()
+    jobs = {
+        "new": lambda: seerr("GET", "/discover/movies", {
+            "sortBy": "popularity.desc", "primaryReleaseDateGte": iso(today - dt.timedelta(days=120)),
+            "primaryReleaseDateLte": iso(today), "voteCountGte": 25}),
+        "new2": lambda: seerr("GET", "/discover/movies", {
+            "sortBy": "popularity.desc", "primaryReleaseDateGte": iso(today - dt.timedelta(days=120)),
+            "primaryReleaseDateLte": iso(today), "voteCountGte": 25, "page": 2}),
+        "trending": lambda: seerr("GET", "/discover/trending", {"mediaType": "movie", "timeWindow": "week"}),
+        "year": lambda: seerr("GET", "/discover/movies", {
+            "sortBy": "popularity.desc", "primaryReleaseDateGte": iso(today - dt.timedelta(days=365)),
+            "primaryReleaseDateLte": iso(today - dt.timedelta(days=120)), "voteCountGte": 100}),
+        "acclaimed": lambda: seerr("GET", "/discover/movies", {
+            "sortBy": "vote_average.desc", "primaryReleaseDateGte": iso(today - dt.timedelta(days=365)),
+            "primaryReleaseDateLte": iso(today), "voteCountGte": 300}),
+        "upcoming": lambda: seerr("GET", "/discover/movies/upcoming"),
+    }
+    with ThreadPoolExecutor(8) as ex:
+        futs = {k: ex.submit(safe, f) for k, f in jobs.items()}
+        res = {k: (f.result() or {}).get("results", []) for k, f in futs.items()}
+    trending = [r for r in res["trending"] if (r.get("releaseDate") or "9999") >= iso(today - dt.timedelta(days=730))]
+    return [
+        {"title": "New movies (released in the last 4 months)", "items": movie_cards(res["new"] + res["new2"])},
+        {"title": "Trending this week", "items": movie_cards(trending)},
+        {"title": "Popular from earlier this year", "items": movie_cards(res["year"])},
+        {"title": "Best rated from the last year", "items": movie_cards(res["acclaimed"])},
+        {"title": "Coming soon", "items": movie_cards(res["upcoming"])},
+    ]
+
+
+def movie_browse(q):
+    """All movies released in the last N days (default a year), newest or most popular first."""
+    today = dt.date.today()
+    days = min(max(int(q.get("days") or 365), 30), 3650)
+    params = {"sortBy": q.get("sort") or "popularity.desc", "page": q.get("page") or 1,
+              "primaryReleaseDateGte": iso(today - dt.timedelta(days=days)), "primaryReleaseDateLte": iso(today),
+              "voteCountGte": 10}
+    if q.get("genres"):
+        params["genre"] = q["genres"]
+    data = seerr("GET", "/discover/movies", params)
+    return {"items": movie_cards(data.get("results"), hide_library=q.get("hideLibrary") == "1"),
+            "page": data.get("page", 1), "totalPages": data.get("totalPages", 1),
+            "totalResults": data.get("totalResults", 0)}
+
+
+def movie_details(mid):
+    d = seerr("GET", f"/movie/{mid}")
+    vids = [v for v in d.get("relatedVideos") or [] if v.get("site") == "YouTube"]
+    trailer = next((v for v in vids if v.get("type") == "Trailer"), vids[0] if vids else None)
+    provs = []
+    for wp in d.get("watchProviders") or []:
+        if wp.get("iso_3166_1") == REGION:
+            provs = [{"name": p.get("name"), "logo": p.get("logoPath")} for p in wp.get("flatrate") or []]
+    credits = d.get("credits") or {}
+    c = card(d, kind="movie")
+    c.update({
+        "genres": [g.get("name") for g in d.get("genres") or []],
+        "networks": [],
+        "providers": provs,
+        "tmdbStatus": d.get("status"),
+        "runtime": d.get("runtime") or 0,
+        "seasons": [],
+        "nextEpisode": None, "lastEpisode": None,
+        "trailer": f"https://www.youtube.com/watch?v={trailer['key']}" if trailer and trailer.get("key") else None,
+        "keywords": [k.get("name") for k in d.get("keywords") or []][:12],
+        "tagline": d.get("tagline") or "",
+        "creators": [p.get("name") for p in credits.get("crew") or [] if p.get("job") == "Director"][:3],
+        "cast": [p.get("name") for p in (credits.get("cast") or [])[:6]],
+        "seerrUrl": f"{SEERR_PUBLIC_URL}/movie/{mid}",
+    })
+    return c
+
+
+def movie_similar(mid):
+    with ThreadPoolExecutor(2) as ex:
+        a = ex.submit(safe, seerr, "GET", f"/movie/{mid}/recommendations")
+        b = ex.submit(safe, seerr, "GET", f"/movie/{mid}/similar")
+        recs, sim = (a.result() or {}).get("results", []), (b.result() or {}).get("results", [])
+    return {"items": movie_cards(recs + sim, exclude={int(mid)})}
+
+
+def request_movie(mid):
+    d = seerr("GET", f"/movie/{mid}", ttl=0)
+    r = seerr("POST", "/request", body={"mediaType": "movie", "mediaId": int(mid)}, ttl=0)
+    with _cache_lock:
+        _cache.clear()
+    return {"ok": True, "seasons": [], "status": (r.get("media") or {}).get("status"),
+            "requestStatus": r.get("status"), "name": d.get("title")}
 
 
 def for_you():
@@ -324,8 +433,10 @@ def discover(q):
             "totalPages": data.get("totalPages", 1), "totalResults": data.get("totalResults", 0)}
 
 
-def search(text):
+def search(text, kind="tv"):
     data = seerr("GET", "/search", {"query": text})
+    if kind == "movie":
+        return {"items": movie_cards(data.get("results"))}
     return {"items": cards(data.get("results"))}
 
 
@@ -864,7 +975,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/discover":
                 return self._send(200, discover(q))
             if path == "/api/search":
-                return self._send(200, search(q.get("q", "")))
+                return self._send(200, search(q.get("q", ""), q.get("kind", "tv")))
+            if path == "/api/movies/rows":
+                return self._send(200, {"rows": movie_rows()})
+            if path == "/api/movies/browse":
+                return self._send(200, movie_browse(q))
+            if path == "/api/movie":
+                return self._send(200, movie_details(int(q["id"])))
+            if path == "/api/movie/similar":
+                return self._send(200, movie_similar(int(q["id"])))
             if path == "/api/similar":
                 return self._send(200, similar(int(q["id"])))
             if path == "/api/show":
@@ -872,6 +991,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/describe" and method == "POST":
                 return self._send(200, describe(str(body.get("text", ""))[:1000], body.get("hideLibrary") is True))
             if path == "/api/request" and method == "POST":
+                if body.get("kind") == "movie":
+                    return self._send(200, request_movie(int(body["id"])))
                 return self._send(200, request_show(int(body["id"]), body.get("seasons", "all")))
             return self._send(404, {"error": "not found"})
         except SeerrError as e:

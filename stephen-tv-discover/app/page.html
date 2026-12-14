@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TV Discover</title>
+<title>Discover</title>
 <style>
   :root { --bg:#0f1115; --panel:#181b22; --panel2:#20242d; --text:#e8eaf0; --muted:#9aa1b1; --accent:#6aa8ff;
           --ok:#3ecf8e; --warn:#f5b84b; --line:#2a2f3a; }
@@ -71,9 +71,10 @@
 </head>
 <body>
 <header>
-  <h1>📺 TV Discover</h1>
+  <h1>🍿 Discover</h1>
   <nav id="tabs">
-    <button data-tab="now" class="on">Right now</button>
+    <button data-tab="now" class="on">TV right now</button>
+    <button data-tab="movies">Movies</button>
     <button data-tab="foryou">For you</button>
     <button data-tab="browse">Browse &amp; filter</button>
     <button data-tab="describe">Describe what you like</button>
@@ -82,6 +83,18 @@
 </header>
 <main>
   <section id="now"></section>
+  <section id="movies" hidden>
+    <div id="movieRows"></div>
+    <div class="frow" style="margin-top:26px">
+      <h2 style="margin:0">All movies released in the last</h2>
+      <select id="mDays"><option value="90">3 months</option><option value="182">6 months</option><option value="365" selected>year</option><option value="730">2 years</option></select>
+      <label class="note">Sort <select id="mSort"><option value="popularity.desc">Most popular</option><option value="primary_release_date.desc">Newest</option><option value="vote_average.desc">Best rated</option></select></label>
+      <label class="note"><input type="checkbox" id="mHide"> Hide movies I have or requested</label>
+    </div>
+    <h2 id="mCount" class="note" style="font-weight:400"></h2>
+    <div class="grid" id="mGrid"></div>
+    <button class="btn ghost more" id="mMore" hidden>Load more</button>
+  </section>
   <section id="foryou" hidden></section>
   <section id="browse" hidden>
     <div class="filters">
@@ -127,7 +140,9 @@ const IMG = "https://image.tmdb.org/t/p/";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let META = null, browsePage = 1, browseTotalPages = 1;
-const known = {};   // id -> card, so request buttons can update every copy
+const known = {};   // kind+id -> card, so request buttons can update every copy
+const kindOf = c => c.kind === "movie" ? "movie" : "tv";
+const keyOf = (id, kind) => (kind === "movie" ? "m" : "t") + id;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -138,10 +153,10 @@ async function api(path, opts) {
 function toast(msg, ms = 4000) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms); }
 
 function cardHTML(c) {
-  known[c.id] = c;
+  known[keyOf(c.id, kindOf(c))] = c;
   const badge = c.statusLabel ? `<span class="badge s${c.status}">${c.status >= 4 ? "✓ " : "⏳ "}${esc(c.statusLabel)}</span>` : "";
   const rating = c.rating ? `★ ${c.rating}` : "";
-  return `<div class="card" data-id="${c.id}">
+  return `<div class="card" data-id="${c.id}" data-kind="${kindOf(c)}">
     ${badge}<img loading="lazy" src="${IMG}w342${c.poster}" alt="">
     <div class="info"><div class="t">${esc(c.name)}</div>
       <div class="m">${esc(c.year)}${c.year && rating ? " · " : ""}${rating}</div>
@@ -151,7 +166,7 @@ function cardHTML(c) {
 function reqButton(c) {
   if (c.status === 5) return `<button class="btn ghost" disabled>In library</button>`;
   if (c.status === 2 || c.status === 3) return `<button class="btn ghost" disabled>Requested</button>`;
-  return `<button class="btn" data-req="${c.id}">${c.status === 4 ? "+ Request more" : "+ Request"}</button>`;
+  return `<button class="btn" data-req="${c.id}" data-kind="${kindOf(c)}">${c.status === 4 ? "+ Request more" : "+ Request"}</button>`;
 }
 function fill(el, items, empty = "Nothing found.") {
   el.innerHTML = items.length ? items.map(cardHTML).join("") : `<div class="empty">${esc(empty)}</div>`;
@@ -160,11 +175,11 @@ function fill(el, items, empty = "Nothing found.") {
 // ---- request flow (works for any card or the details modal)
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-req]");
-  if (b) { e.stopPropagation(); showReqMenu(b); return; }
+  if (b) { e.stopPropagation(); if (b.dataset.kind === "movie") doRequest(+b.dataset.req, "movie", b, "movie"); else showReqMenu(b); return; }
   const pick = e.target.closest("[data-pick]");
-  if (pick) { e.stopPropagation(); doRequest(+pick.dataset.id, pick.dataset.pick, pick); return; }
+  if (pick) { e.stopPropagation(); doRequest(+pick.dataset.id, pick.dataset.pick, pick, "tv"); return; }
   const card = e.target.closest(".card");
-  if (card && !e.target.closest(".rq")) openShow(+card.dataset.id);
+  if (card && !e.target.closest(".rq")) openShow(+card.dataset.id, card.dataset.kind);
 });
 function showReqMenu(b) {
   const id = b.dataset.req;
@@ -174,17 +189,18 @@ function showReqMenu(b) {
     <button class="btn" data-pick="all" data-id="${id}">All seasons</button>
     <button class="btn ghost" data-pick="first" data-id="${id}">Season 1 only</button></div>`;
 }
-async function doRequest(id, which, el) {
+async function doRequest(id, which, el, kind = "tv") {
   el.closest(".menu")?.querySelectorAll("button").forEach(x => x.disabled = true);
   el.textContent = "Requesting…";
   try {
-    const r = await api("api/request", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, seasons: which})});
-    toast(`Requested ${r.name}: season${r.seasons.length > 1 ? "s" : ""} ${r.seasons.join(", ")}. Seerr is sending it to Sonarr.`);
-    if (known[id]) { known[id].status = 3; known[id].statusLabel = "Requested"; }
-    document.querySelectorAll(`.card[data-id="${id}"] .rq, #mreq[data-id="${id}"]`).forEach(w => w.innerHTML = `<button class="btn ghost" disabled>Requested</button>`);
+    const r = await api("api/request", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, seasons: which, kind})});
+    toast(kind === "movie" ? `Requested ${r.name}. Seerr is sending it to Radarr.` : `Requested ${r.name}: season${r.seasons.length > 1 ? "s" : ""} ${r.seasons.join(", ")}. Seerr is sending it to Sonarr.`);
+    const k = keyOf(id, kind);
+    if (known[k]) { known[k].status = 3; known[k].statusLabel = "Requested"; }
+    document.querySelectorAll(`.card[data-id="${id}"][data-kind="${kind}"] .rq, #mreq[data-id="${id}"][data-kind="${kind}"]`).forEach(w => w.innerHTML = `<button class="btn ghost" disabled>Requested</button>`);
   } catch (err) {
     toast("Request failed: " + err.message, 8000);
-    const c = known[id]; const w = el.closest(".rq, #mreq"); if (w && c) w.innerHTML = reqButton(c);
+    const c = known[keyOf(id, kind)]; const w = el.closest(".rq, #mreq"); if (w && c) w.innerHTML = reqButton(c);
   }
 }
 
@@ -194,6 +210,8 @@ function show(tab) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   if (tab === "now" && !$("#now").dataset.loaded) loadNow();
   if (tab === "foryou" && !$("#foryou").dataset.loaded) loadForYou();
+  if (tab === "movies" && !$("#movies").dataset.loaded) loadMovies();
+  if (tab !== "results") { searchKind = tab === "movies" ? "movie" : "tv"; $("#q").placeholder = searchKind === "movie" ? "Search a movie…" : "Search a show…"; }
   if (tab === "browse" && !$("#browse").dataset.loaded) { $("#browse").dataset.loaded = 1; runBrowse(); }
   if (location.hash.slice(1) !== tab && tab !== "results") history.replaceState(null, "", "#" + tab);
 }
@@ -206,6 +224,33 @@ async function loadNow() {
     el.innerHTML = rows.filter(r => r.items.length).map(r => `<h2>${esc(r.title)}</h2><div class="row">${r.items.map(cardHTML).join("")}</div>`).join("");
   } catch (e) { el.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; delete el.dataset.loaded; }
 }
+let searchKind = "tv", mPage = 1, mSeq = 0;
+async function loadMovies() {
+  const el = $("#movieRows"); $("#movies").dataset.loaded = 1; el.innerHTML = `<div class="empty">Loading new movies…</div>`;
+  runMovies();
+  try {
+    const {rows} = await api("api/movies/rows");
+    el.innerHTML = rows.filter(r => r.items.length).map(r => `<h2>${esc(r.title)}</h2><div class="row">${r.items.map(cardHTML).join("")}</div>`).join("");
+  } catch (e) { el.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; delete $("#movies").dataset.loaded; }
+}
+async function runMovies(more) {
+  mPage = more ? mPage + 1 : 1; const seq = ++mSeq;
+  const p = new URLSearchParams({page: mPage, days: $("#mDays").value, sort: $("#mSort").value});
+  if ($("#mHide").checked) p.set("hideLibrary", "1");
+  if ($("#mSort").value === "vote_average.desc") p.set("sort", "vote_average.desc");
+  if (!more) $("#mGrid").innerHTML = `<div class="empty">Loading…</div>`;
+  try {
+    const r = await api("api/movies/browse?" + p);
+    if (seq !== mSeq) return;
+    if (more) $("#mGrid").insertAdjacentHTML("beforeend", r.items.map(cardHTML).join(""));
+    else fill($("#mGrid"), r.items, "No movies found.");
+    $("#mCount").textContent = r.totalResults ? `${r.totalResults.toLocaleString()} movies` : "";
+    $("#mMore").hidden = r.page >= r.totalPages;
+  } catch (e) { $("#mGrid").innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; }
+}
+$("#mMore").onclick = () => runMovies(true);
+["#mDays", "#mSort", "#mHide"].forEach(s => $(s).addEventListener("change", () => runMovies()));
+
 async function loadForYou() {
   const el = $("#foryou"); el.dataset.loaded = 1; el.innerHTML = `<div class="empty">Looking at your library…</div>`;
   try {
@@ -284,19 +329,21 @@ async function runDescribe() {
 // ---- search
 $("#searchForm").onsubmit = async e => {
   e.preventDefault(); const q = $("#q").value.trim(); if (!q) return;
-  show("results"); $("#resTitle").textContent = `Results for "${q}"`; $("#resGrid").innerHTML = `<div class="empty">Searching…</div>`;
-  try { fill($("#resGrid"), (await api("api/search?q=" + encodeURIComponent(q))).items, "No TV shows found."); }
+  const kind = searchKind;
+  show("results"); $("#resTitle").textContent = `${kind === "movie" ? "Movies" : "Shows"} matching "${q}"`; $("#resGrid").innerHTML = `<div class="empty">Searching…</div>`;
+  try { fill($("#resGrid"), (await api("api/search?kind=" + kind + "&q=" + encodeURIComponent(q))).items, kind === "movie" ? "No movies found." : "No TV shows found."); }
   catch (err) { $("#resGrid").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 };
 
 // ---- details modal
-async function openShow(id) {
+async function openShow(id, kind = "tv") {
+  const mv = kind === "movie";
   const m = $("#modal"), box = $("#mbox"); m.style.display = "block"; document.body.style.overflow = "hidden";
   box.innerHTML = `<div class="empty" style="padding:40px">Loading…</div>`;
   try {
-    const d = await api("api/show?id=" + id); known[id] = Object.assign(known[id] || {}, d);
+    const d = await api((mv ? "api/movie?id=" : "api/show?id=") + id); known[keyOf(id, kind)] = Object.assign(known[keyOf(id, kind)] || {}, d);
     const ep = x => x ? `S${x.s}E${x.e}` : "";
-    const statusLine = [d.tmdbStatus, d.nextEpisode ? `next: ${ep(d.nextEpisode)} on ${d.nextEpisode.air}` : (d.lastEpisode ? `last aired ${ep(d.lastEpisode)} on ${d.lastEpisode.air}` : "")].filter(Boolean).join(" · ");
+    const statusLine = mv ? [d.firstAirDate ? "Released " + d.firstAirDate : d.tmdbStatus, d.runtime ? Math.floor(d.runtime / 60) + "h " + (d.runtime % 60) + "m" : ""].filter(Boolean).join(" · ") : [d.tmdbStatus, d.nextEpisode ? `next: ${ep(d.nextEpisode)} on ${d.nextEpisode.air}` : (d.lastEpisode ? `last aired ${ep(d.lastEpisode)} on ${d.lastEpisode.air}` : "")].filter(Boolean).join(" · ");
     box.innerHTML = `<div class="hero" style="background-image:url('${d.backdrop ? IMG + "w1280" + d.backdrop : ""}')"><button class="close" onclick="closeShow()">✕</button></div>
       <div class="body">
         <div>${d.poster ? `<img class="p" src="${IMG}w342${d.poster}" alt="">` : ""}</div>
@@ -304,11 +351,11 @@ async function openShow(id) {
           <h3>${esc(d.name)} ${d.year ? `<span class="sub">(${esc(d.year)})</span>` : ""}</h3>
           <div class="sub">${[d.rating ? "★ " + d.rating + " (" + d.votes.toLocaleString() + " votes)" : "", d.genres.join(", "), statusLine].filter(Boolean).map(esc).join(" · ")}</div>
           ${d.statusLabel ? `<div class="sub s${d.status}" style="margin-top:4px;font-weight:600">${esc(d.statusLabel)}</div>` : ""}
-          <div class="actions"><span id="mreq" data-id="${d.id}" class="rq">${reqButton(d)}</span>
+          <div class="actions"><span id="mreq" data-id="${d.id}" data-kind="${kind}" class="rq">${reqButton(d)}</span>
             ${d.trailer ? `<a class="btn ghost" style="text-decoration:none;padding:6px 12px;border-radius:7px" href="${esc(d.trailer)}" target="_blank" rel="noopener">▶ Trailer</a>` : ""}
             <a class="btn ghost" style="text-decoration:none;padding:6px 12px;border-radius:7px" href="${esc(d.seerrUrl)}" target="_blank" rel="noopener">Open in Seerr</a></div>
           ${d.tagline ? `<p><i>${esc(d.tagline)}</i></p>` : ""}<p>${esc(d.overview)}</p>
-          ${d.creators.length ? `<div class="sub">Created by ${esc(d.creators.join(", "))}</div>` : ""}
+          ${d.creators.length ? `<div class="sub">${mv ? "Directed" : "Created"} by ${esc(d.creators.join(", "))}</div>` : ""}
           ${d.cast.length ? `<div class="sub">Starring ${esc(d.cast.join(", "))}</div>` : ""}
           <div class="logos">${d.networks.map(n => n.logo ? `<img title="${esc(n.name)}" src="${IMG}w92${n.logo}" alt="${esc(n.name)}">` : `<span class="sub">${esc(n.name)}</span>`).join("")}
             ${d.providers.length ? `<span class="sub">Streaming on:</span>` + d.providers.map(p => p.logo ? `<img title="${esc(p.name)}" src="${IMG}w92${p.logo}" alt="${esc(p.name)}">` : esc(p.name)).join("") : ""}</div>
@@ -316,7 +363,7 @@ async function openShow(id) {
           ${d.keywords.length ? `<p class="sub">Themes: ${esc(d.keywords.join(", "))}</p>` : ""}
         </div></div>
       <div style="padding:0 22px 22px"><h2>More like ${esc(d.name)}</h2><div class="row" id="mSimilar"><div class="empty">Loading…</div></div></div>`;
-    api("api/similar?id=" + id).then(r => { const el = $("#mSimilar"); if (el) fill(el, r.items.slice(0, 30), "No recommendations."); }).catch(() => {});
+    api((mv ? "api/movie/similar?id=" : "api/similar?id=") + id).then(r => { const el = $("#mSimilar"); if (el) fill(el, r.items.slice(0, 30), "No recommendations."); }).catch(() => {});
   } catch (e) { box.innerHTML = `<div class="empty" style="padding:40px">Couldn't load: ${esc(e.message)} <button class="btn ghost" style="width:auto" onclick="closeShow()">Close</button></div>`; }
 }
 function closeShow() { $("#modal").style.display = "none"; document.body.style.overflow = ""; }
@@ -329,7 +376,7 @@ api("api/meta").then(m => {
   chips($("#fGenres"), m.genres); chips($("#fProviders"), m.providers, true);
   $("#fNetwork").insertAdjacentHTML("beforeend", m.networks.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join(""));
 }).catch(e => toast("Couldn't load filter lists: " + e.message, 8000));
-show(["now","foryou","browse","describe"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "now");
+show(["now","movies","foryou","browse","describe"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "now");
 </script>
 </body>
 </html>
