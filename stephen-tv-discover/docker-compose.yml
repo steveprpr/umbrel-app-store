@@ -1,0 +1,40 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: stephen-tv-discover_server_1
+      APP_PORT: 8080
+      PROXY_AUTH_WHITELIST: "/health"
+
+  server:
+    image: python:3.12-alpine
+    restart: on-failure
+    # Umbrel updates replace only this compose file and the manifest, never app/ files, so each
+    # version fetches its code from this repo at a pinned commit and checks the SHA-256 hashes.
+    # If GitHub can't be reached it runs the copy installed in app/ instead.
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /tmp/app && cd /tmp/app &&
+        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/80e34b1792578adbaa5f3360e7d6440c8513f972/stephen-tv-discover/app/tvdiscover.py"
+        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/80e34b1792578adbaa5f3360e7d6440c8513f972/stephen-tv-discover/app/page.html"
+        && printf '%s  tvdiscover.py\n%s  page.html\n' 42e8853b3ea9ea6b0353779816bf6f6685829fbdfbc7eaf481985ba26aef4e46 1fbf22adf3970cee9f2b405ed3a73c397fa12b4242b795ddfbc4d01e6cab063c | sha256sum -c - >/dev/null;
+        then exec python -u /tmp/app/tvdiscover.py;
+        else echo "WARN: pinned download failed or hash mismatch; running the installed copy"; exec python -u /app/tvdiscover.py; fi
+    environment:
+      - TZ=America/New_York
+      - SEERR_URL=http://jellyseerr_server_1:5055
+      - SEERR_SETTINGS=/keys/seerr/settings.json
+      # Links from a show's page to Seerr (friendly-name proxy).
+      - SEERR_PUBLIC_URL=http://seerr
+      - WATCH_REGION=US
+      # Optional AI for "Describe what you like": save an OpenRouter API key in
+      # app-data/stephen-tv-discover/data/ai_api_key (and optionally a model id in data/ai_model).
+      - AI_MODEL=anthropic/claude-haiku-5.5
+    volumes:
+      - ${APP_DATA_DIR}/app:/app:ro
+      - ${APP_DATA_DIR}/data:/data:ro
+      # Seerr's API key is read from its own settings (folder mount, so edits to the file are seen).
+      - ${UMBREL_ROOT}/app-data/jellyseerr/data/config:/keys/seerr:ro

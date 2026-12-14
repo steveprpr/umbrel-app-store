@@ -1,0 +1,33 @@
+manifestVersion: 1
+id: stephen-tv-discover
+name: TV Discover
+tagline: Find what's trending in TV, filter it, describe what you like, request in one click
+icon: https://getumbrel.github.io/umbrel-apps-gallery/jellyseerr/icon.svg
+category: media
+version: "0.1.0"
+port: 8790
+description: >-
+  A TV-only discovery page for Stephen's media stack. Shows what's trending today and this week, new
+  premieres, popular shows still airing, the best rated of the last year and what's premiering soon.
+  Browse with filters (genres, streaming service, network, first-air years, rating, airing status,
+  language), or describe what you like in your own words ("dark crime dramas like Ozark, something recent")
+  to get similar shows. "For you" recommends shows based on the series already in the library.
+  Every show is marked if it's already in the library or requested, and the Request button sends the
+  latest season, all seasons or season 1 to Seerr, which adds it to Sonarr.
+  Data comes from Seerr (TMDB), using Seerr's own API key read from its settings, so no other account is needed.
+  Optional: save an OpenRouter API key at app-data/stephen-tv-discover/data/ai_api_key to let an AI model
+  read the "describe" box (default model anthropic/claude-haiku-5.5; change it in data/ai_model).
+developer: Stephen
+website: ""
+submitter: Stephen
+submission: ""
+repo: https://github.com/steveprpr/umbrel-app-store
+support: https://github.com/steveprpr/umbrel-app-store/issues
+gallery: []
+releaseNotes: >-
+  Initial release.
+dependencies:
+  - jellyseerr
+path: ""
+defaultUsername: ""
+defaultPassword: ""
