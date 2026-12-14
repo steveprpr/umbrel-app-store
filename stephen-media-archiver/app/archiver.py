@@ -8,6 +8,12 @@ With DRY_RUN=true it plans and reports, but moves and deletes nothing.
 Rolling episodes: a Sonarr series tagged rollingN (e.g. rolling5) keeps only its newest N
 aired episodes. Older episodes are unmonitored and their files deleted through Sonarr,
 unless someone is part-way through one. The keep tag overrides it.
+
+Download watchdog: every WATCH_EVERY_MIN minutes it reads the Sonarr and Radarr queues.
+A download that is running but has made no progress for STALL_HOURS, or that has made no
+progress at all for NO_PROGRESS_HOURS in any state (e.g. a magnet that never gets its
+file list), is removed from qBittorrent and blocklisted, so Sonarr/Radarr search for a
+different release. Downloads paused (stopped) by hand are left alone.
 """
 import datetime as dt
 import glob
@@ -42,7 +48,12 @@ KEEP_TAG = env("KEEP_TAG", "keep").lower()
 ROLLING_RE = re.compile(r"^rolling(\d+)$")
 RUN_AT = env("RUN_AT", "03:30")
 PORT = int(env("PORT", "8080"))
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+WATCH_EVERY_MIN = int(env("WATCH_EVERY_MIN", "30"))
+STALL_HOURS = float(env("STALL_HOURS", "6"))
+NO_PROGRESS_HOURS = float(env("NO_PROGRESS_HOURS", "72"))
+WATCH_MAX_REMOVALS = int(env("WATCH_MAX_REMOVALS", "10"))
+WATCH_DRY_RUN = env("WATCH_DRY_RUN", "false").lower() != "false"
 
 RADARR_URL = env("RADARR_URL", "http://stephen-radarr_server_1:7878")
 SONARR_URL = env("SONARR_URL", "http://stephen-sonarr_server_1:8989")
@@ -64,7 +75,7 @@ DATA_DIR = "/data"
 REPORT_DIR = os.path.join(DATA_DIR, "reports")
 GB = 1e9
 
-state = {"running": False, "last": None, "next_run": None}
+state = {"running": False, "last": None, "next_run": None, "watch": None}
 lock = threading.Lock()
 
 
@@ -602,6 +613,146 @@ def scheduler():
         run_job("schedule")
 
 
+# ---------- download watchdog ----------
+
+WATCH_FILE = os.path.join(DATA_DIR, "download_watch.json")
+ACTIVE = ("downloading", "warning")   # qBittorrent is actually trying (incl. stalledDL)
+IGNORE = ("paused", "completed", "delay", "importing", "importpending", "imported", "failed", "failedpending")
+
+
+def load_watch():
+    try:
+        return json.load(open(WATCH_FILE))
+    except Exception:
+        return {"downloads": {}, "removed": [], "last_check": None, "error": None, "queue_progress": None}
+
+
+def save_watch(w):
+    tmp = WATCH_FILE + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(w, fh, indent=1)
+    os.replace(tmp, WATCH_FILE)
+
+
+def queue_downloads(arr, app):
+    """Group queue records by downloadId (a season pack has one record per episode)."""
+    out = {}
+    for r in arr.get("queue?pageSize=1000&includeUnknownSeriesItems=true&includeUnknownMovieItems=true").get("records", []):
+        did = r.get("downloadId")
+        if not did or r.get("protocol") != "torrent":
+            continue
+        d = out.setdefault(did, {"app": app, "ids": [], "title": r.get("title", "?"),
+                                 "status": (r.get("status") or "").lower(),
+                                 "tracked": (r.get("trackedDownloadState") or "").lower(),
+                                 "size": 0, "sizeleft": 0})
+        d["ids"].append(r["id"])
+        d["size"] = max(d["size"], r.get("size") or 0)
+        d["sizeleft"] = max(d["sizeleft"], r.get("sizeleft") or 0)
+    return out
+
+
+def check_downloads(trigger="schedule"):
+    now = time.time()
+    w = load_watch()
+    w["error"] = None
+    try:
+        arrs = {"sonarr": Arr(SONARR_URL, read_xml_key(SONARR_CONFIG)),
+                "radarr": Arr(RADARR_URL, read_xml_key(RADARR_CONFIG))}
+        cur = {}
+        for app, arr in arrs.items():
+            cur.update(queue_downloads(arr, app))
+        old = w["downloads"]
+        new = {}
+        removals = []
+        for did, d in cur.items():
+            o = old.get(did) or {"first_seen": now, "last_progress": now, "last_inactive": now,
+                                 "best_sizeleft": d["sizeleft"] if d["size"] else None}
+            e = {**o, "app": d["app"], "title": d["title"], "status": d["status"],
+                 "size": d["size"], "sizeleft": d["sizeleft"], "ids": d["ids"]}
+            # progress = bytes remaining went down (or the file list arrived)
+            best = o.get("best_sizeleft")
+            if d["size"] and (best is None or d["sizeleft"] < best - 1_000_000):
+                e["best_sizeleft"] = d["sizeleft"]
+                e["last_progress"] = now
+            if d["status"] not in ACTIVE:
+                e["last_inactive"] = now
+            if d["status"] in IGNORE or d["tracked"] in ("importpending", "importing", "imported", "failedpending"):
+                if d["status"] == "paused":   # paused by hand: restart the clock when it is resumed
+                    e["last_progress"] = now
+                new[did] = e
+                continue
+            stalled_h = (now - max(e["last_progress"], e["last_inactive"])) / 3600
+            idle_h = (now - e["last_progress"]) / 3600
+            e["stalled_hours"], e["idle_hours"] = round(stalled_h, 1), round(idle_h, 1)
+            why = None
+            if d["status"] in ACTIVE and stalled_h >= STALL_HOURS:
+                why = f"running but no progress for {stalled_h:.0f} h"
+            elif idle_h >= NO_PROGRESS_HOURS:
+                why = f"no progress at all for {idle_h:.0f} h ({d['status'] or 'unknown'})"
+            if why:
+                removals.append((did, e, why))
+            new[did] = e
+        for did, e, why in removals[:WATCH_MAX_REMOVALS]:
+            arr = arrs[e["app"]]
+            entry = {"time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"), "app": e["app"],
+                     "title": e["title"], "why": why, "done": False,
+                     "progress_pct": round(100 * (1 - e["sizeleft"] / e["size"]), 1) if e["size"] else 0}
+            if WATCH_DRY_RUN:
+                entry["note"] = "dry run: not removed"
+            else:
+                try:
+                    http("DELETE", f"{arr.url}/api/v3/queue/bulk?removeFromClient=true&blocklist=true&skipRedownload=false",
+                         arr.h, {"ids": e["ids"]})
+                    entry["done"] = True
+                    new.pop(did, None)
+                except Exception as ex:
+                    entry["note"] = f"remove failed: {ex}"[:200]
+            print(f"watchdog: {e['app']} '{e['title']}': {why} -> {'removed + blocklisted' if entry['done'] else entry.get('note')}", flush=True)
+            w["removed"].append(entry)
+        w["removed"] = w["removed"][-100:]
+        # queue-level progress: last time any non-paused download moved
+        live = [e for e in new.values() if e["status"] not in ("paused",)]
+        if not live:
+            w["queue_progress"] = now
+        else:
+            w["queue_progress"] = max([w.get("queue_progress") or 0] + [e["last_progress"] for e in live])
+        w["downloads"] = new
+        w["last_check"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")
+    except Exception as ex:
+        w["error"] = str(ex)[:200]
+        print("watchdog error: " + traceback.format_exc().strip().splitlines()[-1], flush=True)
+    save_watch(w)
+    state["watch"] = w
+    _metrics_cache["t"] = 0
+    return w
+
+
+def watch_metrics():
+    w = state.get("watch") or load_watch()
+    now = time.time()
+    dl = w.get("downloads", {}).values()
+    live = [e for e in dl if e.get("status") not in IGNORE]
+    day_ago = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)).isoformat()
+    qp = w.get("queue_progress")
+    return {
+        "downloads_active": sum(1 for e in live if e.get("status") in ACTIVE),
+        "downloads_waiting": sum(1 for e in live if e.get("status") not in ACTIVE),
+        "downloads_paused": sum(1 for e in dl if e.get("status") == "paused"),
+        "downloads_stalled": sum(1 for e in live if e.get("status") in ACTIVE and (e.get("stalled_hours") or 0) >= 2),
+        "download_queue_idle_hours": round((now - qp) / 3600, 1) if (qp and live) else 0,
+        "downloads_removed_24h": sum(1 for r in w.get("removed", []) if r.get("done") and r["time"] >= day_ago[:16]),
+        "watchdog_last_check": (w.get("last_check") or "")[:16].replace("T", " "),
+        "watchdog_error": w.get("error") or "none",
+    }
+
+
+def watchdog():
+    time.sleep(20)
+    while True:
+        check_downloads()
+        time.sleep(WATCH_EVERY_MIN * 60)
+
+
 # ---------- metrics for Home Assistant ----------
 
 _metrics_cache = {"t": 0, "data": None}
@@ -638,6 +789,10 @@ def collect_metrics():
     m["last_run_error"] = last.get("error") or "none"
     m["last_run_moved"] = len(last.get("moved", []))
     m["last_run_eligible"] = sum(1 for c in last.get("candidates", []) if c.get("eligible"))
+    try:
+        m.update(watch_metrics())
+    except Exception as e:
+        m["watchdog_error"] = str(e)[:200]
     _metrics_cache.update(t=time.time(), data=m)
     return m
 
@@ -670,6 +825,7 @@ tag <code>{html.escape(KEEP_TAG)}</code> in Radarr/Sonarr = never archive;
 Sonarr tag <code>rollingN</code> (e.g. rolling5) = keep only the newest N episodes.<br>
 <b>Next scheduled run:</b> {state.get('next_run') or '-'} {'<b>(running now)</b>' if state['running'] else ''}</p>
 <form method="post" action="run"><button>Run now{' (dry run)' if DRY_RUN else ''}</button></form>"""]
+    out.append(render_watch())
     if not r:
         out.append("<p>No run yet.</p>")
     else:
@@ -695,6 +851,34 @@ planned {r.get('planned_gb', 0)} GB, moved {len(r.get('moved', []))} titles.</p>
         out.append("</table><h3>Log</h3><pre>" + html.escape("\n".join(r.get("log", []))) + "</pre>")
     out.append("</body></html>")
     return "".join(out)
+
+
+def render_watch():
+    w = state.get("watch") or load_watch()
+    m = watch_metrics()
+    o = [f"""<h3>Download watchdog</h3><p>Every {WATCH_EVERY_MIN} min{' (DRY RUN)' if WATCH_DRY_RUN else ''}: a running download with no
+progress for {STALL_HOURS:g} h, or any download with no progress for {NO_PROGRESS_HOURS:g} h, is removed from qBittorrent and
+blocklisted so Sonarr/Radarr grab another release. Paused downloads are left alone.<br>
+<b>Last check:</b> {html.escape(m['watchdog_last_check'] or '-')} UTC &middot; active {m['downloads_active']}, waiting {m['downloads_waiting']},
+paused {m['downloads_paused']}, queue idle {m['download_queue_idle_hours']} h, removed (24 h) {m['downloads_removed_24h']}</p>
+<form method="post" action="check"><button>Check downloads now</button></form>"""]
+    if w.get("error"):
+        o.append(f'<p class="err"><b>Error:</b> {html.escape(w["error"])}</p>')
+    rows = sorted(w.get("downloads", {}).values(), key=lambda e: -(e.get("idle_hours") or 0))
+    if rows:
+        o.append("<table><tr><th>Download</th><th>App</th><th>Status</th><th>Done %</th><th>No progress (h)</th></tr>")
+        for e in rows[:60]:
+            pct = round(100 * (1 - e["sizeleft"] / e["size"]), 1) if e.get("size") else 0
+            o.append(f"<tr><td>{html.escape(e['title'][:90])}</td><td>{e['app']}</td><td>{html.escape(e['status'])}</td>"
+                     f"<td>{pct}</td><td>{e.get('idle_hours', '-')}</td></tr>")
+        o.append("</table>")
+    if w.get("removed"):
+        o.append("<h4>Removed and re-searched</h4><table><tr><th>When (UTC)</th><th>App</th><th>Download</th><th>Done %</th><th>Why</th></tr>")
+        for r in reversed(w["removed"][-30:]):
+            o.append(f"<tr><td>{html.escape(r['time'].replace('T', ' ')[:16])}</td><td>{r['app']}</td><td>{html.escape(r['title'][:80])}</td>"
+                     f"<td>{r.get('progress_pct', '')}</td><td>{html.escape(r['why'] + ('' if r['done'] else ' - ' + r.get('note', '')))}</td></tr>")
+        o.append("</table>")
+    return "".join(o)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -723,7 +907,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.path = self.path.split("?", 1)[0]
-        if self.path.rstrip("/").endswith("run"):
+        if self.path.rstrip("/").endswith("check"):
+            check_downloads("manual")
+            self.send_response(303)
+            self.send_header("Location", "./")
+            self.end_headers()
+        elif self.path.rstrip("/").endswith("run"):
             threading.Thread(target=run_job, args=("manual",), daemon=True).start()
             time.sleep(1)
             self.send_response(303)
@@ -748,6 +937,9 @@ def load_last():
 if __name__ == "__main__":
     os.makedirs(REPORT_DIR, exist_ok=True)
     load_last()
+    state["watch"] = load_watch()
     threading.Thread(target=scheduler, daemon=True).start()
-    print(f"Media Archiver on :{PORT}, dry_run={DRY_RUN}, run at {RUN_AT}", flush=True)
+    threading.Thread(target=watchdog, daemon=True).start()
+    print(f"Media Archiver on :{PORT}, dry_run={DRY_RUN}, run at {RUN_AT}; "
+          f"download watchdog every {WATCH_EVERY_MIN} min (stall {STALL_HOURS:g} h, no progress {NO_PROGRESS_HOURS:g} h)", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
