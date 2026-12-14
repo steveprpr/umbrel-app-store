@@ -18,8 +18,8 @@ services:
       - sh
       - -c
       - >-
-        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/414dfb8058144f7f95042296555d72f4a1451d88/stephen-media-archiver/app/archiver.py"
-        && echo "bb401b696ae32169f0a66ebdc3287e4f73f1bb86a697e8121672a2d93b4e76dc  /tmp/archiver.py" | sha256sum -c - >/dev/null;
+        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/9204301e4f7c179a46f48e9022b582aafd7f0f16/stephen-media-archiver/app/archiver.py"
+        && echo "c28248c62aac48df88bb07802ea41d70609cc794604f96a1535ba819a5fa52a4  /tmp/archiver.py" | sha256sum -c - >/dev/null;
         then exec python -u /tmp/archiver.py;
         else echo "ERROR: pinned download failed or hash mismatch; not starting (retrying)"; sleep 60; exit 1; fi
     environment:
