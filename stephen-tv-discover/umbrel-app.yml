@@ -4,7 +4,7 @@ name: TV Discover
 tagline: Find what's trending in TV, filter it, describe what you like, request in one click
 icon: https://getumbrel.github.io/umbrel-apps-gallery/jellyseerr/icon.svg
 category: media
-version: "0.1.0"
+version: "0.1.1"
 port: 8790
 description: >-
   A TV-only discovery page for Stephen's media stack. Shows what's trending today and this week, new
@@ -25,7 +25,7 @@ repo: https://github.com/steveprpr/umbrel-app-store
 support: https://github.com/steveprpr/umbrel-app-store/issues
 gallery: []
 releaseNotes: >-
-  Initial release.
+  0.1.1: multi-word searches and show names in the describe box now work (Seerr rejected "+" in queries); requested shows say "Requested"; fewer obscure titles in the New and Best rated rows. 0.1.0: initial release.
 dependencies:
   - jellyseerr
 path: ""
