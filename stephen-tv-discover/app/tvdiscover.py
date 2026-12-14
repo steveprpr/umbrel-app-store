@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -665,6 +665,13 @@ def describe_parsed(p, picks, hide_library):
                     w_.append(tag)
     for rid, r in by_id.items():  # mild boost for well-liked, popular shows
         score[rid] += 0.3 * min((r.get("voteAverage") or 0) / 10, 1) + 0.15 * math.log10(1 + (r.get("popularity") or 0))
+        score[rid] += 0.25 * math.log10(1 + (r.get("voteCount") or 0))
+        g = set(r.get("genreIds") or [])
+        # Animation and kids' shows only rank high when asked for (TMDB keyword searches pull in lots of anime).
+        if 16 in g and 16 not in p["genres"]:
+            score[rid] *= 0.35
+        if 10762 in g and 10762 not in p["genres"]:
+            score[rid] *= 0.35
     ranked = sorted(score, key=lambda i: -score[i])
     items = []
     for rid in ranked:
