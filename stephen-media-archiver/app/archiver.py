@@ -48,7 +48,7 @@ KEEP_TAG = env("KEEP_TAG", "keep").lower()
 ROLLING_RE = re.compile(r"^rolling(\d+)$")
 RUN_AT = env("RUN_AT", "03:30")
 PORT = int(env("PORT", "8080"))
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 WATCH_EVERY_MIN = int(env("WATCH_EVERY_MIN", "30"))
 STALL_HOURS = float(env("STALL_HOURS", "6"))
 NO_PROGRESS_HOURS = float(env("NO_PROGRESS_HOURS", "72"))
@@ -270,6 +270,26 @@ def activity(paths, watch):
     return last, in_progress
 
 
+def movie_released(m):
+    """Earliest known release date of a Radarr movie (falls back to 1 July of its year)."""
+    ds = [parse_date(m.get(k)) for k in ("inCinemas", "digitalRelease", "physicalRelease")]
+    ds = [d for d in ds if d]
+    if ds:
+        return min(ds)
+    y = m.get("year")
+    return dt.datetime(int(y), 7, 1, tzinfo=dt.timezone.utc) if y else None
+
+
+def series_released(s):
+    """When a Sonarr series last aired (falls back to its first air date, then its year)."""
+    for k in ("lastAired", "previousAiring", "firstAired"):
+        d = parse_date(s.get(k))
+        if d:
+            return d
+    y = s.get("year")
+    return dt.datetime(int(y), 7, 1, tzinfo=dt.timezone.utc) if y else None
+
+
 def plan(radarr, sonarr, watch, now, report):
     cands = []
     keep_r, keep_s = radarr.tag_ids(KEEP_TAG), sonarr.tag_ids(KEEP_TAG)
@@ -298,6 +318,7 @@ def plan(radarr, sonarr, watch, now, report):
         cands.append({
             "kind": "movie", "id": m["id"], "title": f'{m["title"]} ({m.get("year", "")})',
             "size": f.get("size", 0), "freed": freed if freed is not None else f.get("size", 0),
+            "released": (lambda d: d.date().isoformat() if d else None)(movie_released(m)),
             "idle_days": idle, "last_played": last.date().isoformat() if last else None,
             "eligible": why_not is None, "why_not": why_not,
         })
@@ -330,11 +351,13 @@ def plan(radarr, sonarr, watch, now, report):
         cands.append({
             "kind": "series", "id": s["id"], "title": s["title"],
             "size": st.get("sizeOnDisk", 0), "freed": freed, "idle_days": idle,
+            "released": (lambda d: d.date().isoformat() if d else None)(series_released(s)),
             "last_played": last.date().isoformat() if last else None,
             "eligible": why_not is None, "why_not": why_not,
         })
 
-    cands.sort(key=lambda c: (not c["eligible"], -c["idle_days"]))
+    # Oldest release (series: last aired) first, then longest idle. Undated titles go last.
+    cands.sort(key=lambda c: (not c["eligible"], c.get("released") or "9999", -c["idle_days"]))
     return cands
 
 
@@ -821,6 +844,7 @@ table{{border-collapse:collapse;width:100%;font-size:13px}}td,th{{border-bottom:
 button{{font-size:15px;padding:6px 12px}}</style></head><body>
 <h2>Media Archiver <small style="color:#888">v{VERSION}</small></h2><p><b>Mode:</b> {mode}<br><b>Rules:</b> act when internal free &lt; {TRIGGER_FREE_GB:.0f} GB, free up to {TARGET_FREE_GB:.0f} GB,
 max {MAX_GB_PER_RUN:.0f} GB/night; movies idle &ge; {MOVIE_MIN_DAYS} days; ended series idle &ge; {SERIES_MIN_DAYS} days;
+oldest release (series: last aired) moves first;
 tag <code>{html.escape(KEEP_TAG)}</code> in Radarr/Sonarr = never archive;
 Sonarr tag <code>rollingN</code> (e.g. rolling5) = keep only the newest N episodes.<br>
 <b>Next scheduled run:</b> {state.get('next_run') or '-'} {'<b>(running now)</b>' if state['running'] else ''}</p>
@@ -841,13 +865,13 @@ planned {r.get('planned_gb', 0)} GB, moved {len(r.get('moved', []))} titles.</p>
                            f"<td>{html.escape(', '.join(e['deleted']) or e.get('note', '-'))}</td><td>{e['gb_freed']}</td>"
                            f"<td>{e['unmonitored']}</td><td>{html.escape(', '.join(e['kept_in_progress']) or '-')}</td></tr>")
             out.append("</table>")
-        out.append("<h3>Archive</h3><table><tr><th>Title</th><th>Type</th><th>Size GB</th><th>Frees GB</th><th>Idle days</th><th>Last played</th><th>Status</th></tr>")
+        out.append("<h3>Archive</h3><table><tr><th>Title</th><th>Type</th><th>Size GB</th><th>Frees GB</th><th>Released</th><th>Idle days</th><th>Last played</th><th>Status</th></tr>")
         for c in r.get("candidates", []):
             status = ("<b>planned</b>" if c.get("planned") else "eligible") if c["eligible"] \
                 else html.escape(c.get("why_not") or "")
             cls = "ok" if c["eligible"] else "no"
             out.append(f"<tr class='{cls}'><td>{html.escape(c['title'])}</td><td>{c['kind']}</td><td>{gb(c['size'])}</td>"
-                       f"<td>{gb(c['freed'])}</td><td>{c['idle_days']}</td><td>{c['last_played'] or '-'}</td><td>{status}</td></tr>")
+                       f"<td>{gb(c['freed'])}</td><td>{c.get('released') or '-'}</td><td>{c['idle_days']}</td><td>{c['last_played'] or '-'}</td><td>{status}</td></tr>")
         out.append("</table><h3>Log</h3><pre>" + html.escape("\n".join(r.get("log", []))) + "</pre>")
     out.append("</body></html>")
     return "".join(out)
