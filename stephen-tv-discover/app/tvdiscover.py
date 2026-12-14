@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -402,7 +402,7 @@ def request_show(tid, which):
 
 def parse_description(text):
     t = " " + text.lower().replace("’", "'") + " "
-    out = {"genres": [], "networks": [], "titles": [], "terms": [], "yearFrom": None, "yearTo": None,
+    out = {"genres": [], "networks": [], "titles": [], "terms": [], "topics": [], "yearFrom": None, "yearTo": None,
            "current": False, "acclaimed": False, "short": False, "notes": []}
 
     # Shows named in quotes, or after "like", "similar to", "such as", "loved", ...
@@ -413,6 +413,13 @@ def parse_description(text):
         for part in re.split(r",|\bor\b|\band\b|/|&", m.group(1)):
             part = re.sub(r"\b(but|except|without|with|that|which|who|on|from|set)\b.*$", "", part, flags=re.I).strip()
             part = re.sub(r"^(the show|shows?|series)\s+", "", part, flags=re.I).strip()
+            # "I like golf tv shows": a phrase ending in a generic word is a topic, not a show's name.
+            topic = re.sub(r"(\s+(tv|television|shows?|series|programs?|programmes?|stuff|content|ones))+$", "",
+                           part, flags=re.I).strip()
+            if topic != part:
+                if topic:
+                    out["topics"].append(topic.lower())
+                continue
             if 2 <= len(part) <= 50 and len(part.split()) <= 7 and part.lower() not in STOPWORDS:
                 titles.append(part)
     def is_title(x):
@@ -487,16 +494,20 @@ def parse_description(text):
 
 
 def keyword_ids(term):
-    """TMDB keyword ids for a word: an exact name match, else close variants (e.g. 'heist' -> 'heist')."""
-    res = (safe(seerr, "GET", "/search/keyword", {"query": term}, ttl=7 * 86400) or {}).get("results", [])
-    term_l = term.lower()
-    exact = [k for k in res if (k.get("name") or "").lower() == term_l]
-    if exact:
-        return [exact[0]["id"]], exact[0]["name"]
-    near = [k for k in res if (k.get("name") or "").lower() in (term_l + "s", term_l.rstrip("s"), term_l + " series")]
-    if near:
-        return [near[0]["id"]], near[0]["name"]
-    return [], None
+    """TMDB keyword ids for a word or phrase: an exact name match first, else up to 3 close ones
+    (e.g. 'golf' -> golf, golfer, golf tournament). Returns (ids, display name)."""
+    term_l = term.lower().strip()
+    if not term_l:
+        return [], None
+    res = (safe(seerr, "GET", "/search/keyword", {"query": term_l}, ttl=7 * 86400) or {}).get("results", [])
+    names = [((k.get("name") or "").lower(), k.get("id")) for k in res]
+    exact = [i for n, i in names if n == term_l]
+    variants = (term_l + "s", term_l.rstrip("s"), term_l + " series", term_l + "er", term_l + "ing")
+    near = [i for n, i in names if n in variants]
+    word = [i for n, i in names if re.search(r"(?<![a-z])" + re.escape(term_l.rstrip("s")), n)
+            and len(n) <= len(term_l) + 14]
+    ids = list(dict.fromkeys(exact + near + word))[:3]
+    return ids, (term_l if ids else None)
 
 
 def find_show(title, year=None):
@@ -513,8 +524,11 @@ def find_show(title, year=None):
         return max(same, key=lambda r: r.get("popularity") or 0)
     if year:
         return None  # a named suggestion that doesn't match exactly is more likely wrong than right
-    best = max(res[:5], key=lambda r: r.get("popularity") or 0)
-    return best if (best.get("voteCount") or 0) >= 20 else res[0]
+    if len(tl) < 4 or len(title.split()) < 2:
+        return None  # a single word ("golf") that isn't a show's exact name is a topic, not a title
+    near = [r for r in res[:5] if tl in re.sub(r"[^a-z0-9]", "", (r.get("name") or "").lower())
+            and (r.get("voteCount") or 0) >= 20]
+    return max(near, key=lambda r: r.get("popularity") or 0) if near else None
 
 
 def describe(text, hide_library=False):
@@ -543,9 +557,17 @@ def describe_parsed(p, picks, hide_library):
     net_ids = [NETWORKS[k] for k in p["networks"]]
 
     with ThreadPoolExecutor(8) as ex:
-        shows = [s for s in ex.map(find_show, p["titles"]) if s]
-        kw = [k for k in ex.map(keyword_ids, p["terms"]) if k[0]]
+        found = list(ex.map(find_show, p["titles"]))
         picked = list(ex.map(lambda pk: (find_show(pk["title"], pk.get("year") or None), pk), picks))
+    shows = [s for s in found if s]
+    # A "title" that matched no show is probably a topic ("I like golf"): use its words as themes instead.
+    terms = list(p["terms"]) + list(p.get("topics", []))
+    for t_, s_ in zip(p["titles"], found):
+        if not s_:
+            terms += [w for w in re.findall(r"[a-z0-9'+-]+", t_.lower()) if w not in STOPWORDS and len(w) > 2]
+    terms = list(dict.fromkeys(terms))[:8]
+    with ThreadPoolExecutor(8) as ex:
+        kw = [k for k in ex.map(keyword_ids, terms) if k[0]]
     if p["short"]:
         kw.append(keyword_ids("miniseries"))
     kw = [k for k in kw if k[0]]
@@ -575,9 +597,10 @@ def describe_parsed(p, picks, hide_library):
     for nid in nets:
         extra = {"network": nid} if nid else {}
         if kw_ids:
-            queries.append((2.5, {**base, **extra, "keywords": "|".join(kw_ids),
-                                  **({"genre": genre_or} if genre_or else {})}, "keywords"))
-            queries.append((1.5, {**base, **extra, "keywords": "|".join(kw_ids)}, "keywords"))
+            niche = {**base, "voteCountGte": 3 if not p["acclaimed"] else base["voteCountGte"]}
+            if genre_or:
+                queries.append((2.5, {**niche, **extra, "keywords": "|".join(kw_ids), "genre": genre_or}, "keywords"))
+            queries.append((2.0 if not genre_or else 1.5, {**niche, **extra, "keywords": "|".join(kw_ids)}, "keywords"))
         if p["genres"]:
             queries.append((2.0, {**base, **extra, "genre": genre_and}, "genres"))
             if len(p["genres"]) > 1:
@@ -591,7 +614,13 @@ def describe_parsed(p, picks, hide_library):
     for show, pk in picked:
         if show and show.get("id") not in ref_ids:
             sources.append((4.0, [show], "AI: " + (pk.get("reason") or "suggested")))
+    search_terms = [t_ for t_ in terms if t_ not in {n for _, n in kw}] if not queries and not shows else []
+    if not queries and not shows and not picks:
+        search_terms = terms[:3]
     with ThreadPoolExecutor(8) as ex:
+        for t_ in search_terms:
+            res = (safe(seerr, "GET", "/search", {"query": t_}) or {}).get("results", [])
+            sources.append((1.0, res, "search"))
         rec_futs = [ex.submit(recs_for, s) for s in shows]
         q_futs = [(w, reason, ex.submit(safe, seerr, "GET", "/discover/tv", params)) for w, params, reason in queries]
         for f in rec_futs:
@@ -625,6 +654,9 @@ def describe_parsed(p, picks, hide_library):
             w_ = why.setdefault(rid, [])
             if (reason.startswith("Like") or reason.startswith("AI: ")) and reason not in w_:
                 w_.append(reason[4:] if reason.startswith("AI: ") else reason)
+            elif reason == "search":
+                if "Name matches" not in w_:
+                    w_.append("Name matches")
             elif reason in ("keywords", "genres", "network", "filters"):
                 tag = ("Matches " + ", ".join(kw_names[:3])) if reason == "keywords" and kw_names else \
                       ("Matches " + " + ".join(gname.get(g, "") for g in p["genres"])) if reason == "genres" else \
@@ -658,7 +690,8 @@ def describe_parsed(p, picks, hide_library):
         understood.append(f"first aired {year_from or '…'}–{year_to or 'now'}")
     if p["acclaimed"]:
         understood.append("rated 7.5+")
-    unused = [t_ for t_ in p["terms"] if not any(t_.lower() == (n or "").lower() for n in kw_names)]
+    unused = [t_ for t_ in terms if not any(t_.lower() == (n or "").lower() for n in kw_names)]
+    missed = []  # unmatched names were retried as themes above
     return {"items": items, "understood": understood, "unmatched": unused, "missedTitles": missed}
 
 
