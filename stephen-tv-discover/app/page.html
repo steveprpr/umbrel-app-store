@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV Discover</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --panel2:#20242d; --text:#e8eaf0; --muted:#9aa1b1; --accent:#6aa8ff;
+          --ok:#3ecf8e; --warn:#f5b84b; --line:#2a2f3a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  a { color:var(--accent); }
+  header { position:sticky; top:0; z-index:5; background:rgba(15,17,21,.96); border-bottom:1px solid var(--line);
+           display:flex; gap:16px; align-items:center; padding:10px 20px; flex-wrap:wrap; }
+  header h1 { font-size:19px; margin:0; white-space:nowrap; }
+  nav { display:flex; gap:4px; }
+  nav button { background:none; border:0; color:var(--muted); padding:8px 12px; border-radius:8px; cursor:pointer; font:inherit; }
+  nav button.on { background:var(--panel2); color:var(--text); }
+  #searchForm { margin-left:auto; display:flex; }
+  #q { width:260px; max-width:60vw; padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:inherit; }
+  main { padding:16px 20px 60px; }
+  h2 { font-size:17px; margin:22px 0 10px; }
+  .row { display:grid; grid-auto-flow:column; grid-auto-columns:150px; gap:12px; overflow-x:auto; padding-bottom:8px; scroll-snap-type:x proximity; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; }
+  .card { position:relative; background:var(--panel); border-radius:10px; overflow:hidden; cursor:pointer; scroll-snap-align:start;
+          display:flex; flex-direction:column; transition:transform .1s; }
+  .card:hover { transform:translateY(-2px); }
+  .card img { width:100%; aspect-ratio:2/3; object-fit:cover; display:block; background:var(--panel2); }
+  .card .info { padding:7px 9px 9px; display:flex; flex-direction:column; gap:3px; flex:1; }
+  .card .t { font-weight:600; font-size:14px; line-height:1.25; }
+  .card .m { color:var(--muted); font-size:12.5px; }
+  .card .why { color:var(--accent); font-size:12px; line-height:1.3; }
+  .badge { position:absolute; top:7px; left:7px; padding:2px 7px; border-radius:6px; font-size:11.5px; font-weight:600; background:rgba(0,0,0,.75); }
+  .s5,.s4 { color:var(--ok); } .s2,.s3 { color:var(--warn); }
+  .rq { margin-top:auto; }
+  button.btn { background:var(--accent); color:#06101f; border:0; border-radius:7px; padding:6px 10px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; width:100%; }
+  button.btn.ghost { background:var(--panel2); color:var(--text); }
+  button.btn:disabled { opacity:.55; cursor:default; }
+  .menu { display:flex; flex-direction:column; gap:4px; }
+  .filters { background:var(--panel); border-radius:12px; padding:14px 16px; display:grid; gap:12px; }
+  .frow { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
+  .frow label { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; }
+  select,input[type=number] { background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; font-size:14px; }
+  input[type=number] { width:84px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { border:1px solid var(--line); background:var(--panel2); color:var(--text); border-radius:999px; padding:4px 11px; font-size:13px; cursor:pointer; user-select:none; }
+  .chip.on { background:var(--accent); color:#06101f; border-color:var(--accent); }
+  .chip img { height:16px; vertical-align:-3px; margin-right:5px; border-radius:3px; }
+  textarea { width:100%; min-height:84px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; resize:vertical; }
+  .note { color:var(--muted); font-size:13.5px; }
+  .more { display:block; margin:18px auto; width:auto; padding:8px 22px; }
+  .empty { color:var(--muted); padding:30px 0; }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--line); padding:10px 16px; border-radius:10px; display:none; z-index:20; max-width:90vw; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; z-index:10; overflow-y:auto; padding:30px 12px; }
+  #modal .box { max-width:960px; margin:0 auto; background:var(--panel); border-radius:14px; overflow:hidden; }
+  #modal .hero { position:relative; min-height:200px; background-size:cover; background-position:center top; }
+  #modal .hero::after { content:""; position:absolute; inset:0; background:linear-gradient(180deg,rgba(24,27,34,.2),rgba(24,27,34,1)); }
+  #modal .close { position:absolute; right:12px; top:10px; z-index:2; background:rgba(0,0,0,.6); color:#fff; border:0; border-radius:50%; width:34px; height:34px; font-size:18px; cursor:pointer; }
+  #modal .body { padding:0 22px 22px; margin-top:-120px; position:relative; z-index:1; display:grid; grid-template-columns:180px 1fr; gap:20px; }
+  #modal .body img.p { width:180px; border-radius:10px; }
+  #modal h3 { font-size:24px; margin:70px 0 4px; }
+  #modal .sub { color:var(--muted); font-size:14px; }
+  #modal .actions { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0; }
+  #modal .actions .btn { width:auto; }
+  .logos { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+  .logos img { height:22px; background:#fff; padding:2px 5px; border-radius:4px; }
+  .seasons { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .seasons span { font-size:12.5px; padding:3px 8px; border-radius:6px; background:var(--panel2); }
+  @media (max-width:640px) { #modal .body { grid-template-columns:1fr; } #modal h3 { margin-top:10px; } #modal .body img.p { width:120px; } #q { width:100%; } #searchForm { margin-left:0; width:100%; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>📺 TV Discover</h1>
+  <nav id="tabs">
+    <button data-tab="now" class="on">Right now</button>
+    <button data-tab="foryou">For you</button>
+    <button data-tab="browse">Browse &amp; filter</button>
+    <button data-tab="describe">Describe what you like</button>
+  </nav>
+  <form id="searchForm"><input id="q" type="search" placeholder="Search a show…" autocomplete="off"></form>
+</header>
+<main>
+  <section id="now"></section>
+  <section id="foryou" hidden></section>
+  <section id="browse" hidden>
+    <div class="filters">
+      <div><div class="note" style="margin-bottom:6px">Genres <label style="display:inline-flex;margin-left:10px"><input type="checkbox" id="genreAny"> match any (instead of all)</label></div><div class="chips" id="fGenres"></div></div>
+      <div><div class="note" style="margin-bottom:6px">Streaming on (<span id="regionName"></span>)</div><div class="chips" id="fProviders"></div></div>
+      <div class="frow">
+        <label>Network <select id="fNetwork"><option value="">Any</option></select></label>
+        <label>First aired <input type="number" id="fFrom" placeholder="from" min="1950" max="2100"> – <input type="number" id="fTo" placeholder="to" min="1950" max="2100"></label>
+        <label>Min rating <select id="fRating"><option value="">Any</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option></select></label>
+        <label>Status <select id="fStatus"><option value="">Any</option><option value="0">Still airing</option><option value="3,4">Ended / cancelled</option><option value="1,2">Coming soon</option></select></label>
+        <label>Language <select id="fLang"><option value="">Any</option><option value="en">English</option><option value="ko">Korean</option><option value="ja">Japanese</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="da">Danish</option><option value="sv">Swedish</option></select></label>
+        <label>Sort <select id="fSort"><option value="popularity.desc">Most popular</option><option value="first_air_date.desc">Newest</option><option value="vote_average.desc">Best rated</option><option value="vote_count.desc">Most voted</option></select></label>
+        <label><input type="checkbox" id="fHide"> Hide shows I have or requested</label>
+      </div>
+      <div class="frow"><span class="note">Quick picks:</span>
+        <span class="chip" data-quick="new">New this year</span>
+        <span class="chip" data-quick="airing">Airing &amp; popular</span>
+        <span class="chip" data-quick="gems">Best rated, last 2 years</span>
+        <span class="chip" data-quick="reset">Clear filters</span>
+      </div>
+    </div>
+    <h2 id="browseCount"></h2>
+    <div class="grid" id="browseGrid"></div>
+    <button class="btn ghost more" id="browseMore" hidden>Load more</button>
+  </section>
+  <section id="describe" hidden>
+    <p class="note">Describe what you're in the mood for, in your own words. Name shows you liked (in quotes, or after "like"), genres, themes, networks or years.</p>
+    <textarea id="dText" placeholder='e.g. Smart sci-fi like "Severance" or Silo, something recent'></textarea>
+    <div class="frow" style="margin-top:8px">
+      <button class="btn" id="dGo" style="width:auto;padding:8px 18px">Find shows</button>
+      <label class="note"><input type="checkbox" id="dHide" checked> Hide shows I have or requested</label>
+    </div>
+    <div class="chips" style="margin-top:10px" id="dExamples"></div>
+    <p class="note" id="dUnderstood"></p>
+    <div class="grid" id="dGrid"></div>
+  </section>
+  <section id="results" hidden><h2 id="resTitle"></h2><div class="grid" id="resGrid"></div></section>
+</main>
+<div id="modal"><div class="box" id="mbox"></div></div>
+<div id="toast"></div>
+<script>
+const IMG = "https://image.tmdb.org/t/p/";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let META = null, browsePage = 1, browseTotalPages = 1;
+const known = {};   // id -> card, so request buttons can update every copy
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({error: "Bad response (" + r.status + ")"}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function toast(msg, ms = 4000) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms); }
+
+function cardHTML(c) {
+  known[c.id] = c;
+  const badge = c.statusLabel ? `<span class="badge s${c.status}">${c.status >= 4 ? "✓ " : "⏳ "}${esc(c.statusLabel)}</span>` : "";
+  const rating = c.rating ? `★ ${c.rating}` : "";
+  return `<div class="card" data-id="${c.id}">
+    ${badge}<img loading="lazy" src="${IMG}w342${c.poster}" alt="">
+    <div class="info"><div class="t">${esc(c.name)}</div>
+      <div class="m">${esc(c.year)}${c.year && rating ? " · " : ""}${rating}</div>
+      ${c.why ? `<div class="why">${esc(c.why)}</div>` : ""}
+      <div class="rq">${reqButton(c)}</div></div></div>`;
+}
+function reqButton(c) {
+  if (c.status === 5) return `<button class="btn ghost" disabled>In library</button>`;
+  if (c.status === 2 || c.status === 3) return `<button class="btn ghost" disabled>Requested</button>`;
+  return `<button class="btn" data-req="${c.id}">${c.status === 4 ? "+ Request more" : "+ Request"}</button>`;
+}
+function fill(el, items, empty = "Nothing found.") {
+  el.innerHTML = items.length ? items.map(cardHTML).join("") : `<div class="empty">${esc(empty)}</div>`;
+}
+
+// ---- request flow (works for any card or the details modal)
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-req]");
+  if (b) { e.stopPropagation(); showReqMenu(b); return; }
+  const pick = e.target.closest("[data-pick]");
+  if (pick) { e.stopPropagation(); doRequest(+pick.dataset.id, pick.dataset.pick, pick); return; }
+  const card = e.target.closest(".card");
+  if (card && !e.target.closest(".rq")) openShow(+card.dataset.id);
+});
+function showReqMenu(b) {
+  const id = b.dataset.req;
+  const wrap = b.parentElement;
+  wrap.innerHTML = `<div class="menu">
+    <button class="btn" data-pick="latest" data-id="${id}">Latest season</button>
+    <button class="btn" data-pick="all" data-id="${id}">All seasons</button>
+    <button class="btn ghost" data-pick="first" data-id="${id}">Season 1 only</button></div>`;
+}
+async function doRequest(id, which, el) {
+  el.closest(".menu")?.querySelectorAll("button").forEach(x => x.disabled = true);
+  el.textContent = "Requesting…";
+  try {
+    const r = await api("api/request", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, seasons: which})});
+    toast(`Requested ${r.name}: season${r.seasons.length > 1 ? "s" : ""} ${r.seasons.join(", ")}. Seerr is sending it to Sonarr.`);
+    if (known[id]) { known[id].status = 3; known[id].statusLabel = "Requested"; }
+    document.querySelectorAll(`.card[data-id="${id}"] .rq, #mreq[data-id="${id}"]`).forEach(w => w.innerHTML = `<button class="btn ghost" disabled>Requested</button>`);
+  } catch (err) {
+    toast("Request failed: " + err.message, 8000);
+    const c = known[id]; const w = el.closest(".rq, #mreq"); if (w && c) w.innerHTML = reqButton(c);
+  }
+}
+
+// ---- tabs
+function show(tab) {
+  document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== tab);
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  if (tab === "now" && !$("#now").dataset.loaded) loadNow();
+  if (tab === "foryou" && !$("#foryou").dataset.loaded) loadForYou();
+  if (tab === "browse" && !$("#browse").dataset.loaded) { $("#browse").dataset.loaded = 1; runBrowse(); }
+  if (location.hash.slice(1) !== tab && tab !== "results") history.replaceState(null, "", "#" + tab);
+}
+$("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(b.dataset.tab); });
+
+async function loadNow() {
+  const el = $("#now"); el.dataset.loaded = 1; el.innerHTML = `<div class="empty">Loading what's on…</div>`;
+  try {
+    const {rows} = await api("api/rows");
+    el.innerHTML = rows.filter(r => r.items.length).map(r => `<h2>${esc(r.title)}</h2><div class="row">${r.items.map(cardHTML).join("")}</div>`).join("");
+  } catch (e) { el.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; delete el.dataset.loaded; }
+}
+async function loadForYou() {
+  const el = $("#foryou"); el.dataset.loaded = 1; el.innerHTML = `<div class="empty">Looking at your library…</div>`;
+  try {
+    const r = await api("api/foryou");
+    el.innerHTML = `<p class="note">Shows recommended for the series you have, leaving out what you already have or requested${r.basis.length ? " (based on " + esc(r.basis.slice(0, 8).join(", ")) + (r.basis.length > 8 ? "…" : "") + ")" : ""}.</p><div class="grid" id="fyGrid"></div>`;
+    fill($("#fyGrid"), r.items, "No library shows found in Seerr yet.");
+  } catch (e) { el.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; delete el.dataset.loaded; }
+}
+
+// ---- browse
+function chips(el, list, withLogo) {
+  el.innerHTML = list.map(x => `<span class="chip" data-v="${x.id}">${withLogo && x.logo ? `<img src="${IMG}w92${x.logo}" alt="">` : ""}${esc(x.name)}</span>`).join("");
+  el.addEventListener("click", e => { const c = e.target.closest(".chip"); if (c) { c.classList.toggle("on"); runBrowse(); } });
+}
+const onVals = el => [...el.querySelectorAll(".chip.on")].map(c => c.dataset.v).join(",");
+function browseParams(page) {
+  const p = new URLSearchParams({page, sort: $("#fSort").value});
+  const set = (k, v) => v && p.set(k, v);
+  set("genres", onVals($("#fGenres"))); if ($("#genreAny").checked) p.set("genreMode", "any");
+  set("providers", onVals($("#fProviders"))); set("network", $("#fNetwork").value);
+  set("yearFrom", $("#fFrom").value); set("yearTo", $("#fTo").value); set("minRating", $("#fRating").value);
+  set("status", $("#fStatus").value); set("lang", $("#fLang").value); if ($("#fHide").checked) p.set("hideLibrary", "1");
+  return p;
+}
+let browseSeq = 0;
+async function runBrowse(more) {
+  browsePage = more ? browsePage + 1 : 1;
+  const seq = ++browseSeq;
+  if (!more) { $("#browseGrid").innerHTML = `<div class="empty">Loading…</div>`; $("#browseCount").textContent = ""; }
+  try {
+    const r = await api("api/discover?" + browseParams(browsePage));
+    if (seq !== browseSeq) return;
+    browseTotalPages = r.totalPages;
+    if (more) $("#browseGrid").insertAdjacentHTML("beforeend", r.items.map(cardHTML).join(""));
+    else fill($("#browseGrid"), r.items, "No shows match these filters.");
+    $("#browseCount").textContent = r.totalResults ? `${r.totalResults.toLocaleString()} shows` : "";
+    $("#browseMore").hidden = browsePage >= browseTotalPages;
+  } catch (e) { $("#browseGrid").innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; }
+}
+$("#browseMore").onclick = () => runBrowse(true);
+["#fNetwork","#fFrom","#fTo","#fRating","#fStatus","#fLang","#fSort","#fHide","#genreAny"].forEach(s => $(s).addEventListener("change", () => runBrowse()));
+document.querySelectorAll("[data-quick]").forEach(c => c.onclick = () => {
+  const y = new Date().getFullYear(), q = c.dataset.quick;
+  document.querySelectorAll("#fGenres .chip, #fProviders .chip").forEach(x => q === "reset" && x.classList.remove("on"));
+  ["#fFrom","#fTo","#fRating","#fStatus","#fNetwork","#fLang"].forEach(s => $(s).value = "");
+  $("#fSort").value = "popularity.desc";
+  if (q === "new") $("#fFrom").value = y;
+  if (q === "airing") { $("#fStatus").value = "0"; $("#fFrom").value = y - 3; }
+  if (q === "gems") { $("#fFrom").value = y - 2; $("#fRating").value = "8"; $("#fSort").value = "vote_average.desc"; }
+  runBrowse();
+});
+
+// ---- describe
+const EXAMPLES = ['Twisty mysteries like "Only Murders in the Building", something new',
+  "Dark crime dramas like Ozark or Breaking Bad", "Light comedies on Apple TV+ from the last 2 years",
+  "Smart sci-fi like Severance and Silo", "Acclaimed limited series, true crime", "Heist shows, nothing too long"];
+$("#dExamples").innerHTML = EXAMPLES.map(x => `<span class="chip">${esc(x)}</span>`).join("");
+$("#dExamples").onclick = e => { const c = e.target.closest(".chip"); if (c) { $("#dText").value = c.textContent; runDescribe(); } };
+$("#dGo").onclick = runDescribe;
+$("#dText").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runDescribe(); });
+async function runDescribe() {
+  const text = $("#dText").value.trim(); if (!text) return;
+  $("#dGrid").innerHTML = `<div class="empty">Thinking about "${esc(text)}"…</div>`; $("#dUnderstood").textContent = "";
+  try {
+    const r = await api("api/describe", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, hideLibrary: $("#dHide").checked})});
+    let s = (r.summary ? r.summary + " " : "") + (r.understood.length ? "Looking for " + r.understood.join("; ") + "." : (r.items.length ? "" : "I couldn't pick out a show, genre or theme there. Try naming a show you liked, or a genre."));
+    s += r.engine.startsWith("ai:") ? ` (AI: ${r.engine.slice(3)})` : r.engine !== "words" ? ` (${r.engine})` : "";
+    if (r.missedTitles.length) s += ` Couldn't find a show called: ${r.missedTitles.join(", ")}.`;
+    if (r.unmatched.length && !r.engine.startsWith("ai:")) s += ` Ignored: ${r.unmatched.join(", ")}.`;
+    $("#dUnderstood").textContent = s;
+    fill($("#dGrid"), r.items, "No matches. Try fewer or broader words.");
+  } catch (e) { $("#dGrid").innerHTML = `<div class="empty">Couldn't search: ${esc(e.message)}</div>`; }
+}
+
+// ---- search
+$("#searchForm").onsubmit = async e => {
+  e.preventDefault(); const q = $("#q").value.trim(); if (!q) return;
+  show("results"); $("#resTitle").textContent = `Results for "${q}"`; $("#resGrid").innerHTML = `<div class="empty">Searching…</div>`;
+  try { fill($("#resGrid"), (await api("api/search?q=" + encodeURIComponent(q))).items, "No TV shows found."); }
+  catch (err) { $("#resGrid").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+};
+
+// ---- details modal
+async function openShow(id) {
+  const m = $("#modal"), box = $("#mbox"); m.style.display = "block"; document.body.style.overflow = "hidden";
+  box.innerHTML = `<div class="empty" style="padding:40px">Loading…</div>`;
+  try {
+    const d = await api("api/show?id=" + id); known[id] = Object.assign(known[id] || {}, d);
+    const ep = x => x ? `S${x.s}E${x.e}` : "";
+    const statusLine = [d.tmdbStatus, d.nextEpisode ? `next: ${ep(d.nextEpisode)} on ${d.nextEpisode.air}` : (d.lastEpisode ? `last aired ${ep(d.lastEpisode)} on ${d.lastEpisode.air}` : "")].filter(Boolean).join(" · ");
+    box.innerHTML = `<div class="hero" style="background-image:url('${d.backdrop ? IMG + "w1280" + d.backdrop : ""}')"><button class="close" onclick="closeShow()">✕</button></div>
+      <div class="body">
+        <div>${d.poster ? `<img class="p" src="${IMG}w342${d.poster}" alt="">` : ""}</div>
+        <div>
+          <h3>${esc(d.name)} ${d.year ? `<span class="sub">(${esc(d.year)})</span>` : ""}</h3>
+          <div class="sub">${[d.rating ? "★ " + d.rating + " (" + d.votes.toLocaleString() + " votes)" : "", d.genres.join(", "), statusLine].filter(Boolean).map(esc).join(" · ")}</div>
+          ${d.statusLabel ? `<div class="sub s${d.status}" style="margin-top:4px;font-weight:600">${esc(d.statusLabel)}</div>` : ""}
+          <div class="actions"><span id="mreq" data-id="${d.id}" class="rq">${reqButton(d)}</span>
+            ${d.trailer ? `<a class="btn ghost" style="text-decoration:none;padding:6px 12px;border-radius:7px" href="${esc(d.trailer)}" target="_blank" rel="noopener">▶ Trailer</a>` : ""}
+            <a class="btn ghost" style="text-decoration:none;padding:6px 12px;border-radius:7px" href="${esc(d.seerrUrl)}" target="_blank" rel="noopener">Open in Seerr</a></div>
+          ${d.tagline ? `<p><i>${esc(d.tagline)}</i></p>` : ""}<p>${esc(d.overview)}</p>
+          ${d.creators.length ? `<div class="sub">Created by ${esc(d.creators.join(", "))}</div>` : ""}
+          ${d.cast.length ? `<div class="sub">Starring ${esc(d.cast.join(", "))}</div>` : ""}
+          <div class="logos">${d.networks.map(n => n.logo ? `<img title="${esc(n.name)}" src="${IMG}w92${n.logo}" alt="${esc(n.name)}">` : `<span class="sub">${esc(n.name)}</span>`).join("")}
+            ${d.providers.length ? `<span class="sub">Streaming on:</span>` + d.providers.map(p => p.logo ? `<img title="${esc(p.name)}" src="${IMG}w92${p.logo}" alt="${esc(p.name)}">` : esc(p.name)).join("") : ""}</div>
+          <div class="seasons">${d.seasons.map(s => `<span class="${s.status ? "s" + s.status : ""}" title="${esc(s.air || "")}">S${s.n} · ${s.episodes || "?"} ep${s.status === 5 ? " ✓" : s.status === 4 ? " ◐" : s.status >= 2 ? " ⏳" : ""}</span>`).join("")}</div>
+          ${d.keywords.length ? `<p class="sub">Themes: ${esc(d.keywords.join(", "))}</p>` : ""}
+        </div></div>
+      <div style="padding:0 22px 22px"><h2>More like ${esc(d.name)}</h2><div class="row" id="mSimilar"><div class="empty">Loading…</div></div></div>`;
+    api("api/similar?id=" + id).then(r => { const el = $("#mSimilar"); if (el) fill(el, r.items.slice(0, 30), "No recommendations."); }).catch(() => {});
+  } catch (e) { box.innerHTML = `<div class="empty" style="padding:40px">Couldn't load: ${esc(e.message)} <button class="btn ghost" style="width:auto" onclick="closeShow()">Close</button></div>`; }
+}
+function closeShow() { $("#modal").style.display = "none"; document.body.style.overflow = ""; }
+$("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeShow(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeShow(); });
+
+// ---- start
+api("api/meta").then(m => {
+  META = m; $("#regionName").textContent = m.region;
+  chips($("#fGenres"), m.genres); chips($("#fProviders"), m.providers, true);
+  $("#fNetwork").insertAdjacentHTML("beforeend", m.networks.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join(""));
+}).catch(e => toast("Couldn't load filter lists: " + e.message, 8000));
+show(["now","foryou","browse","describe"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "now");
+</script>
+</body>
+</html>
