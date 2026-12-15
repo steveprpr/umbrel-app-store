@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -933,6 +933,7 @@ REQUESTS_DAYS = int(os.environ.get("REQUESTS_DAYS", "90"))
 JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin_server_1:8096").rstrip("/")
 JELLYFIN_KEY_FILE = os.environ.get("JELLYFIN_KEY_FILE", "/data/jellyfin_api_key")
 COLLECTION_NAME = os.environ.get("COLLECTION_NAME", "Family Requests")
+COLLECTION_DAYS = int(os.environ.get("COLLECTION_DAYS", "14"))  # only recent requests go in the collection
 SYNC_MINUTES = max(5, int(os.environ.get("SYNC_MINUTES", "30")))
 
 _titles = {}  # (kind, tmdbId) -> (expires, info); outlives the short page cache
@@ -1028,10 +1029,11 @@ def all_requests():
     with _sync_lock:
         sync = dict(_sync)
     sync["enabled"] = jellyfin_enabled()
-    return {"items": items, "people": people, "days": REQUESTS_DAYS, "collection": COLLECTION_NAME, "sync": sync}
+    return {"items": items, "people": people, "days": REQUESTS_DAYS, "collection": COLLECTION_NAME,
+            "collectionDays": COLLECTION_DAYS, "sync": sync}
 
 
-# Jellyfin "Requests" collection: everyone's requested titles that are in the library, so every login (and
+# Jellyfin "Family Requests" collection: everyone's titles requested in the last COLLECTION_DAYS that are in the library, so every login (and
 # Wholphin on the TVs) can see them. Kept in step every SYNC_MINUTES; only this app's collection is touched.
 
 def jellyfin_key():
@@ -1077,7 +1079,7 @@ def _sync_collection():
         return
     started = dt.datetime.now().isoformat(timespec="seconds")
     try:
-        reqs = raw_requests()  # newest first
+        reqs = raw_requests(COLLECTION_DAYS)  # newest first
         wanted, seen = [], set()
         for r in reqs:
             jid = ((r.get("media") or {}).get("jellyfinMediaId") or "").replace("-", "").lower()
