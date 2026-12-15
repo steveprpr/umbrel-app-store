@@ -50,6 +50,7 @@
   .note { color:var(--muted); font-size:13.5px; }
   .more { display:block; margin:18px auto; width:auto; padding:8px 22px; }
   .empty { color:var(--muted); padding:30px 0; }
+  #fToggle { display:none; }
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--line); padding:10px 16px; border-radius:10px; display:none; z-index:20; max-width:90vw; }
   #modal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; z-index:10; overflow-y:auto; padding:30px 12px; }
   #modal .box { max-width:960px; margin:0 auto; background:var(--panel); border-radius:14px; overflow:hidden; }
@@ -69,7 +70,33 @@
   .st-ready,.st-partial { color:var(--ok); } .st-downloading,.st-searching,.st-approval { color:var(--warn); } .st-failed,.st-declined { color:#ff7a7a; } .st-removed { color:var(--muted); }
   .seasons { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
   .seasons span { font-size:12.5px; padding:3px 8px; border-radius:6px; background:var(--panel2); }
-  @media (max-width:640px) { #modal .body { grid-template-columns:1fr; } #modal h3 { margin-top:10px; } #modal .body img.p { width:120px; } #q { width:100%; } #searchForm { margin-left:0; width:100%; } }
+  @media (max-width:700px) {
+    header { position:static; padding:10px 12px 8px; gap:8px; }
+    header h1 { font-size:17px; }
+    nav { order:3; width:100%; min-width:0; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+    nav::-webkit-scrollbar { display:none; }
+    nav button { white-space:nowrap; flex:none; padding:8px 11px; }
+    #searchForm { order:2; margin-left:0; width:100%; } #q { width:100%; max-width:none; font-size:16px; }
+    main { padding:10px 12px 50px; }
+    h2 { margin:16px 0 8px; }
+    .row { grid-auto-columns:132px; gap:10px; }
+    .grid { grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px; }
+    .card .t { font-size:13.5px; }
+    button.btn { padding:9px 10px; font-size:14px; }
+    .filters { padding:12px; }
+    #fToggle { display:block; width:auto; margin:0 0 10px; }
+    .filters.collapsed > :not(:last-child) { display:none; }
+    .frow { gap:8px 12px; }
+    select, input[type=number] { font-size:16px; }
+    textarea { font-size:16px; }
+    #modal { padding:0; }
+    #modal .box { border-radius:0; min-height:100%; }
+    #modal .close { position:fixed; width:40px; height:40px; font-size:20px; }
+    #modal .body { grid-template-columns:1fr; padding:0 14px 20px; gap:12px; margin-top:-90px; }
+    #modal .body img.p { width:110px; }
+    #modal h3 { margin-top:6px; font-size:21px; }
+    #modal .actions .btn { flex:1 1 auto; }
+  }
 </style>
 </head>
 <body>
@@ -111,7 +138,8 @@
     <div class="grid" id="rqGrid"></div>
   </section>
   <section id="browse" hidden>
-    <div class="filters">
+    <button class="btn ghost" id="fToggle" type="button">Show all filters ▾</button>
+    <div class="filters collapsed" id="filters">
       <div><div class="note" style="margin-bottom:6px">Genres <label style="display:inline-flex;margin-left:10px"><input type="checkbox" id="genreAny"> match any (instead of all)</label></div><div class="chips" id="fGenres"></div></div>
       <div><div class="note" style="margin-bottom:6px">Streaming on (<span id="regionName"></span>)</div><div class="chips" id="fProviders"></div></div>
       <div class="frow">
@@ -222,6 +250,7 @@ async function doRequest(id, which, el, kind = "tv") {
 function show(tab) {
   document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== tab);
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  const on = $(`#tabs button[data-tab="${tab}"]`); if (on) on.parentElement.scrollTo({left: on.offsetLeft - 12, behavior: "smooth"});
   if (tab === "now" && !$("#now").dataset.loaded) loadNow();
   if (tab === "foryou" && !$("#foryou").dataset.loaded) loadForYou();
   if (tab === "movies" && !$("#movies").dataset.loaded) loadMovies();
@@ -385,6 +414,11 @@ async function runDescribe() {
     fill($("#dGrid"), r.items, "No matches. Try fewer or broader words.");
   } catch (e) { $("#dGrid").innerHTML = `<div class="empty">Couldn't search: ${esc(e.message)}</div>`; }
 }
+
+$("#fToggle").onclick = () => {
+  const c = $("#filters").classList.toggle("collapsed");
+  $("#fToggle").textContent = c ? "Show all filters ▾" : "Hide filters ▴";
+};
 
 // ---- search
 $("#searchForm").onsubmit = async e => {
