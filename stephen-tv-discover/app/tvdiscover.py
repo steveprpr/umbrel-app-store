@@ -39,7 +39,8 @@ NETWORKS = {
     "history": 65, "discovery": 64, "natgeo": 43, "ae": 129, "tlc": 84, "hgtv": 210,
     "bravo": 74, "usa": 30, "tnt": 41, "tbs": 68, "comedycentral": 47, "adultswim": 80, "cartoon": 56,
     "nick": 13, "mtv": 33, "syfy": 77, "lifetime": 34, "freeform": 1267, "cw": 71, "pbs": 14,
-    "animalplanet": 91,
+    "animalplanet": 91, "amcplus": 4661, "mgmplus": 922, "crunchyroll": 1112, "youtube": 1436,
+    "acorn": 2697, "hallmark": 384, "discoveryplus": 4353,
 }
 NETWORK_WORDS = {
     "netflix": "netflix", "hbo": "hbo", "max": "max", "apple": "apple", "apple tv": "apple",
@@ -53,6 +54,11 @@ NETWORK_WORDS = {
     "comedy central": "comedycentral", "adult swim": "adultswim", "cartoon network": "cartoon",
     "nickelodeon": "nick", "mtv": "mtv", "syfy": "syfy", "lifetime channel": "lifetime",
     "the cw": "cw", "pbs": "pbs", "animal planet": "animalplanet",
+    "amc+": "amcplus", "amc plus": "amcplus", "mgm+": "mgmplus", "mgm plus": "mgmplus", "epix": "mgmplus",
+    "crunchyroll": "crunchyroll", "youtube premium": "youtube", "youtube red": "youtube", "acorn tv": "acorn",
+    "hallmark": "hallmark", "discovery+": "discoveryplus", "discovery plus": "discoveryplus",
+    "hbo max": "max", "prime video": "prime", "amazon prime": "prime", "disney plus": "disney",
+    "paramount plus": "paramount", "apple tv plus": "apple", "peacock tv": "peacock",
 }
 # Extra names that only count when they are the whole search ("history", "history shows"), since as a
 # word in a description they usually mean the topic, not the channel.
@@ -397,6 +403,39 @@ def for_you():
     return {"items": items, "basis": [n for n in names if n]}
 
 
+# Popular subscription services, in the order they're shown. Matched against TMDB's provider names
+# (normalised), so renames like "HBO Max"/"Max" or "Apple TV+"/"Apple TV" both match.
+POPULAR_SERVICES = [
+    "netflix", "amazonprimevideo", "hulu", "disneyplus", "hbomax|max", "appletvplus|appletv", "peacockpremium",
+    "paramountpluspremium|paramountpluswithshowtime|paramountplus", "paramountplusessential", "starz", "mgmplus",
+    "amcplus", "showtime", "britbox", "acorntv", "crunchyroll", "discoveryplus", "shudder", "betplus",
+    "hallmarkplus|hallmarkmovies", "sundancenow", "thecriterionchannel|criterionchannel", "mubi", "pbs",
+    "youtubepremium", "youtubetv", "slingtv", "fubotv", "philo", "tubitv|tubi", "plutotv", "theroku channel|therokuchannel",
+    "freevee|amazonfreevee",
+]
+
+
+def _norm_provider(name):
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower().replace("+", "plus"))
+
+
+def popular_providers(providers):
+    by_name = {}
+    for p in providers:
+        by_name.setdefault(_norm_provider(p.get("name")), p)
+    out, used = [], set()
+    for alts in POPULAR_SERVICES:
+        for alt in alts.split("|"):
+            p = by_name.get(alt.replace(" ", ""))
+            if p and p["id"] not in used:
+                used.add(p["id"])
+                out.append(p)
+                break
+    if len(out) < 8:  # names changed a lot: fall back to TMDB's own ordering
+        out = sorted(providers, key=lambda p: p.get("displayPriority", 999))[:40]
+    return out
+
+
 def meta():
     def net(key, nid):
         d = safe(seerr, "GET", f"/network/{nid}", ttl=7 * 86400)
@@ -406,7 +445,7 @@ def meta():
         nets = [n for n in ex.map(lambda kv: net(*kv), NETWORKS.items()) if n]
     genres = safe(seerr, "GET", "/genres/tv", ttl=7 * 86400) or []
     providers = safe(seerr, "GET", "/watchproviders/tv", {"watchRegion": REGION}, ttl=86400) or []
-    providers = sorted(providers, key=lambda p: p.get("displayPriority", 999))[:40]
+    providers = popular_providers(providers)
     return {
         "genres": [{"id": g["id"], "name": g["name"]} for g in genres],
         "networks": sorted(nets, key=lambda n: n["name"].lower()),
