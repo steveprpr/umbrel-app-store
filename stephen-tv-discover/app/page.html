@@ -391,7 +391,11 @@ $("#searchForm").onsubmit = async e => {
   e.preventDefault(); const q = $("#q").value.trim(); if (!q) return;
   const kind = searchKind;
   show("results"); $("#resTitle").textContent = `${kind === "movie" ? "Movies" : "Shows"} matching "${q}"`; $("#resGrid").innerHTML = `<div class="empty">Searching…</div>`;
-  try { fill($("#resGrid"), (await api("api/search?kind=" + kind + "&q=" + encodeURIComponent(q))).items, kind === "movie" ? "No movies found." : "No TV shows found."); }
+  try {
+    const r = await api("api/search?kind=" + kind + "&q=" + encodeURIComponent(q));
+    if (r.title) $("#resTitle").textContent = r.title;
+    fill($("#resGrid"), r.items, kind === "movie" ? "No movies found." : "No TV shows found.");
+  }
   catch (err) { $("#resGrid").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 };
 

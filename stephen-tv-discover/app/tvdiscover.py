@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -36,6 +36,10 @@ NETWORKS = {
     "netflix": 213, "hbo": 49, "max": 3186, "apple": 2552, "disney": 2739, "hulu": 453,
     "prime": 1024, "fx": 88, "amc": 174, "peacock": 3353, "paramount": 4330, "showtime": 67,
     "starz": 318, "nbc": 6, "cbs": 16, "abc": 2, "fox": 19, "bbc": 4,
+    "history": 65, "discovery": 64, "natgeo": 43, "ae": 129, "tlc": 84, "hgtv": 210,
+    "bravo": 74, "usa": 30, "tnt": 41, "tbs": 68, "comedycentral": 47, "adultswim": 80, "cartoon": 56,
+    "nick": 13, "mtv": 33, "syfy": 77, "lifetime": 34, "freeform": 1267, "cw": 71, "pbs": 14,
+    "animalplanet": 91,
 }
 NETWORK_WORDS = {
     "netflix": "netflix", "hbo": "hbo", "max": "max", "apple": "apple", "apple tv": "apple",
@@ -43,7 +47,18 @@ NETWORK_WORDS = {
     "amazon": "prime", "prime video": "prime", "fx": "fx", "amc": "amc", "peacock": "peacock",
     "paramount": "paramount", "paramount+": "paramount", "showtime": "showtime", "starz": "starz",
     "nbc": "nbc", "cbs": "cbs", "abc": "abc", "fox": "fox", "bbc": "bbc",
+    "history channel": "history", "discovery channel": "discovery",
+    "national geographic": "natgeo", "nat geo": "natgeo", "a&e": "ae", "tlc": "tlc", "hgtv": "hgtv",
+    "bravo tv": "bravo", "usa network": "usa", "tnt": "tnt", "tbs": "tbs",
+    "comedy central": "comedycentral", "adult swim": "adultswim", "cartoon network": "cartoon",
+    "nickelodeon": "nick", "mtv": "mtv", "syfy": "syfy", "lifetime channel": "lifetime",
+    "the cw": "cw", "pbs": "pbs", "animal planet": "animalplanet",
 }
+# Extra names that only count when they are the whole search ("history", "history shows"), since as a
+# word in a description they usually mean the topic, not the channel.
+NETWORK_SEARCH_ONLY = {"history": "history", "a and e": "ae", "a&e network": "ae", "cw": "cw", "usa": "usa",
+                       "nat geo wild": "natgeo", "discovery": "discovery", "bravo": "bravo",
+                       "lifetime": "lifetime", "freeform": "freeform", "nick": "nick", "sci fi": "syfy", "scifi": "syfy"}
 
 # Words in a description -> TMDB TV genre ids.
 GENRE_WORDS = {
@@ -433,11 +448,37 @@ def discover(q):
             "totalPages": data.get("totalPages", 1), "totalResults": data.get("totalResults", 0)}
 
 
+def network_of_search(text):
+    """'History Channel', 'shows on history', 'HGTV shows' -> a NETWORKS key, else None."""
+    t = re.sub(r"[^a-z0-9&+ ]", " ", text.lower())
+    t = re.sub(r"\b(?:shows?|series|tv|on|from|the|channel|network|programs?|what's|whats|new|best|popular|all)\b",
+               " ", t)
+    t = " ".join(t.split())
+    if not t:
+        return None
+    names = {**{k.replace("the ", "").replace(" channel", "").replace(" network", ""): v
+                for k, v in NETWORK_WORDS.items()}, **NETWORK_SEARCH_ONLY}
+    return names.get(t)
+
+
 def search(text, kind="tv"):
     data = seerr("GET", "/search", {"query": text})
     if kind == "movie":
         return {"items": movie_cards(data.get("results"))}
-    return {"items": cards(data.get("results"))}
+    net = network_of_search(text)
+    if not net:
+        return {"items": cards(data.get("results"))}
+    # A network name: its most popular shows first, then any shows whose title matches.
+    with ThreadPoolExecutor(2) as ex:
+        pages = list(ex.map(lambda pg: safe(seerr, "GET", "/discover/tv",
+                                            {"network": NETWORKS[net], "sortBy": "popularity.desc", "page": pg}),
+                            (1, 2)))
+    results = [r for pg in pages if pg for r in pg.get("results") or []]
+    items = cards(results)
+    seen = {c["id"] for c in items}
+    items += [c for c in cards(data.get("results")) if c["id"] not in seen]
+    name = (safe(seerr, "GET", f"/network/{NETWORKS[net]}", ttl=7 * 86400) or {}).get("name") or net
+    return {"items": items, "title": f"Popular shows on {name}"}
 
 
 def similar(tid):
