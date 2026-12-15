@@ -4,13 +4,13 @@ name: HA iPad Panel
 tagline: Home Assistant energy panel and Mia's room controls for old iPads
 icon: https://getumbrel.github.io/umbrel-apps-gallery/home-assistant/icon.svg
 category: automation
-version: "0.2.0"
+version: "0.3.0"
 port: 8199
 description: >-
-  Two pages that Safari 12 on an iPad mini 2 can run. http://192.168.10.10:8199/ shows a screenshot of
-  the Home Assistant "ipad-energy" dashboard, refreshed every minute (sibbl/hass-lovelace-kindle-screensaver).
-  http://192.168.10.10:8199/mia is a touch control page for Mia's room: the three Mia Sun bulbs (25-100%),
-  sunrise alarm and sunset switches, wake and bed times, and sounds on Mia's Room speaker (volume capped at 25%).
+  Two pages that Safari 12 on an iPad mini 2 can run. http://192.168.10.10:8199/ is a touch control page for
+  Mia's room: the three Mia Sun bulbs (25-100%), sunrise alarm and sunset switches, wake and bed times, nature
+  and sleep sounds, and music of her choice (via Google Assistant) on Mia's Room speaker, volume capped at 25%.
+  http://192.168.10.10:8199/energy shows a screenshot of the HA "ipad-energy" dashboard (kindle-screensaver).
   Needs a long-lived token from a non-admin HA user, saved on the server at
   /home/umbrel/umbrel/app-data/stephen-ha-panel/data/ha_token (never in this repo).
   Served without Umbrel sign-in; the API only accepts a fixed list of Mia's room actions.
@@ -22,7 +22,7 @@ repo: https://github.com/sibbl/hass-lovelace-kindle-screensaver
 support: https://github.com/sibbl/hass-lovelace-kindle-screensaver/issues
 gallery: []
 releaseNotes: >-
-  0.2.0: adds Mia's room control page at /mia; a small Python server replaces nginx.
+  0.3.0: Mia's page opens at / and gets music search and favourites; the energy page moves to /energy.
 dependencies: []
 path: ""
 defaultUsername: ""

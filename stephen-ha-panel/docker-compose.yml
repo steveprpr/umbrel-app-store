@@ -21,21 +21,25 @@ services:
       - -c
       - >-
         mkdir -p /tmp/app && cd /tmp/app &&
-        B=https://raw.githubusercontent.com/steveprpr/umbrel-app-store/0cb86cc231a7d83e46af4cdb8d8d7c75d7360ecd/stephen-ha-panel/app &&
+        B=https://raw.githubusercontent.com/steveprpr/umbrel-app-store/69e80039d8d3e9287a933f519f51dd6fc968cfc2/stephen-ha-panel/app &&
         if wget -qO panel.py "$$B/panel.py" && wget -qO mia.html "$$B/mia.html" && wget -qO index.html "$$B/index.html"
-        && printf '%s  panel.py\n%s  mia.html\n%s  index.html\n' c4dc5b2926cff24f9e7137c168714427dd74215a8e79a74dd80028be5f1ec998 7ae68ac878aa7fafea503790f8033fad6b146ab541f078956522c1052f2dbc6b 3f6585bb105cb0ff2753c04e6c0417f6c97d135e6c1ade5f1b1052e114454c4d | sha256sum -c - >/dev/null;
+        && printf '%s  panel.py\n%s  mia.html\n%s  index.html\n' defcbcbec8749bb0d894616ddf72618791c8647ff71d474c682c8d0861a03cd6 8d6302ea5d53c7d6d5906184bc41df2ea7e4bd4ac81bf2b309db025568be51c7 3f6585bb105cb0ff2753c04e6c0417f6c97d135e6c1ade5f1b1052e114454c4d | sha256sum -c - >/dev/null;
         then exec python -u /tmp/app/panel.py;
         else echo "WARN: pinned download failed or hash mismatch; running the installed copy"; exec python -u /app/panel.py; fi
     environment:
       - TZ=America/New_York
       - HA_URL=http://192.168.10.10:8123
-      - HA_TOKEN_FILE=/secrets/ha_token
+      - HA_TOKEN_FILE=/data/ha_token
+      - FAVS_FILE=/data/music_favorites.json
+      # The Nest's name in the Google Home app; music requests go to Google Assistant by this name.
+      - GA_SPEAKER_NAME=Den speaker
       - RENDERER_URL=http://renderer:5000/
       - PORT=8080
     volumes:
       - ${APP_DATA_DIR}/app:/app:ro
       # Whole folder, not the file: a missing file would be created as a directory.
-      - ${APP_DATA_DIR}/data:/secrets:ro
+      # Writable so Mia's music favourites can be saved next to the token.
+      - ${APP_DATA_DIR}/data:/data
     depends_on:
       - renderer
 
