@@ -18,9 +18,9 @@ services:
       - -c
       - >-
         mkdir -p /tmp/app && cd /tmp/app &&
-        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/bcd2635da989987add846b682ed18899b668b054/stephen-tv-discover/app/tvdiscover.py"
-        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/bcd2635da989987add846b682ed18899b668b054/stephen-tv-discover/app/page.html"
-        && printf '%s  tvdiscover.py\n%s  page.html\n' 779d926f765ef53221986cfbd3ac36ff98f1ba2e62afc3ca7196a271dd0b7925 723b37548b4e0557278f5eed6cd91bf72660f98cc581a4f9bdce37beff7075d4 | sha256sum -c - >/dev/null;
+        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/a9dab7f2ab5b8ecc45ea98762a75bcdc85e32167/stephen-tv-discover/app/tvdiscover.py"
+        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/a9dab7f2ab5b8ecc45ea98762a75bcdc85e32167/stephen-tv-discover/app/page.html"
+        && printf '%s  tvdiscover.py\n%s  page.html\n' ada77f21d7daa9edf1743a77dc5b06a8d1015cd021d3294040da61608b8849d9 f2fea1f452e5ab6dc654e3c49a03986fccce861ad857dc24632c734c32e2cba3 | sha256sum -c - >/dev/null;
         then exec python -u /tmp/app/tvdiscover.py;
         else echo "WARN: pinned download failed or hash mismatch; running the installed copy"; exec python -u /app/tvdiscover.py; fi
     environment:
@@ -33,6 +33,11 @@ services:
       # Optional AI for "Describe what you like": save an OpenRouter API key in
       # app-data/stephen-tv-discover/data/ai_api_key (and optionally a model id in data/ai_model).
       - AI_MODEL=anthropic/claude-haiku-5.5
+      # Optional "Family Requests" collection in Jellyfin (everyone's requested titles that are in the
+      # library): save a Jellyfin API key (Dashboard > API Keys) in app-data/stephen-tv-discover/data/jellyfin_api_key.
+      - JELLYFIN_URL=http://jellyfin_server_1:8096
+      - COLLECTION_NAME=Family Requests
+      - REQUESTS_DAYS=90
     volumes:
       - ${APP_DATA_DIR}/app:/app:ro
       - ${APP_DATA_DIR}/data:/data:ro

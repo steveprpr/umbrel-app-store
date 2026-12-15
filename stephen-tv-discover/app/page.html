@@ -64,6 +64,9 @@
   #modal .actions .btn { width:auto; }
   .logos { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:8px 0; }
   .logos img { height:22px; background:#fff; padding:2px 5px; border-radius:4px; }
+  .bar { height:5px; background:var(--panel2); border-radius:3px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .st-ready,.st-partial { color:var(--ok); } .st-downloading,.st-searching,.st-approval { color:var(--warn); } .st-failed,.st-declined { color:#ff7a7a; } .st-removed { color:var(--muted); }
   .seasons { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
   .seasons span { font-size:12.5px; padding:3px 8px; border-radius:6px; background:var(--panel2); }
   @media (max-width:640px) { #modal .body { grid-template-columns:1fr; } #modal h3 { margin-top:10px; } #modal .body img.p { width:120px; } #q { width:100%; } #searchForm { margin-left:0; width:100%; } }
@@ -78,6 +81,7 @@
     <button data-tab="foryou">For you</button>
     <button data-tab="browse">Browse &amp; filter</button>
     <button data-tab="describe">Describe what you like</button>
+    <button data-tab="requests">Requests</button>
   </nav>
   <form id="searchForm"><input id="q" type="search" placeholder="Search a show…" autocomplete="off"></form>
 </header>
@@ -96,6 +100,16 @@
     <button class="btn ghost more" id="mMore" hidden>Load more</button>
   </section>
   <section id="foryou" hidden></section>
+  <section id="requests" hidden>
+    <div class="frow">
+      <div class="chips" id="rqState">
+        <span class="chip on" data-v="all">All</span><span class="chip" data-v="coming">On the way</span><span class="chip" data-v="ready">Ready to watch</span>
+      </div>
+      <label class="note">Requested by <select id="rqWho"><option value="">Anyone</option></select></label>
+    </div>
+    <p class="note" id="rqNote"></p>
+    <div class="grid" id="rqGrid"></div>
+  </section>
   <section id="browse" hidden>
     <div class="filters">
       <div><div class="note" style="margin-bottom:6px">Genres <label style="display:inline-flex;margin-left:10px"><input type="checkbox" id="genreAny"> match any (instead of all)</label></div><div class="chips" id="fGenres"></div></div>
@@ -211,6 +225,7 @@ function show(tab) {
   if (tab === "now" && !$("#now").dataset.loaded) loadNow();
   if (tab === "foryou" && !$("#foryou").dataset.loaded) loadForYou();
   if (tab === "movies" && !$("#movies").dataset.loaded) loadMovies();
+  if (tab === "requests") loadRequests();
   if (tab !== "results") { searchKind = tab === "movies" ? "movie" : "tv"; $("#q").placeholder = searchKind === "movie" ? "Search a movie…" : "Search a show…"; }
   if (tab === "browse" && !$("#browse").dataset.loaded) { $("#browse").dataset.loaded = 1; runBrowse(); }
   if (location.hash.slice(1) !== tab && tab !== "results") history.replaceState(null, "", "#" + tab);
@@ -250,6 +265,51 @@ async function runMovies(more) {
 }
 $("#mMore").onclick = () => runMovies(true);
 ["#mDays", "#mSort", "#mHide"].forEach(s => $(s).addEventListener("change", () => runMovies()));
+
+// ---- everyone's requests
+let RQ = null, rqFilter = "all";
+const COMING = new Set(["approval", "searching", "downloading", "partial", "failed"]);
+function ago(iso) {
+  const d = (Date.now() - new Date(iso)) / 864e5;
+  return d < 1 ? "today" : d < 2 ? "yesterday" : d < 30 ? Math.floor(d) + " days ago" : new Date(iso).toLocaleDateString();
+}
+function rqCard(c) {
+  known[keyOf(c.id, c.kind)] = known[keyOf(c.id, c.kind)] || {...c, status: c.status, statusLabel: ""};
+  const icon = c.state === "ready" ? "✓ " : c.state === "partial" ? "◐ " : c.state === "failed" || c.state === "declined" ? "✕ " : c.state === "removed" ? "" : "⏳ ";
+  const extra = c.state === "downloading" && c.progress != null
+    ? `<div class="bar"><i style="width:${c.progress}%"></i></div><div class="m">${c.progress}%${c.eta ? " · done about " + new Date(c.eta).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"}) : ""}</div>` : "";
+  const what = c.kind === "movie" ? "Movie" : c.seasons.length ? "Season" + (c.seasons.length > 1 ? "s " : " ") + c.seasons.join(", ") : "Show";
+  return `<div class="card" data-id="${c.id}" data-kind="${c.kind}">
+    <span class="badge st-${c.state}">${icon}${esc(c.stateLabel)}</span><img loading="lazy" src="${IMG}w342${c.poster}" alt="">
+    <div class="info"><div class="t">${esc(c.name)}</div>
+      <div class="m">${esc(what)}${c.year ? " · " + esc(c.year) : ""}</div>
+      <div class="why">${esc(c.who)}, ${esc(ago(c.created))}</div>${extra}</div></div>`;
+}
+function drawRequests() {
+  const who = $("#rqWho").value;
+  const items = RQ.items.filter(c => (!who || c.who === who) &&
+    (rqFilter === "all" || (rqFilter === "ready" ? c.state === "ready" || c.state === "partial" : COMING.has(c.state))));
+  $("#rqGrid").innerHTML = items.length ? items.map(rqCard).join("") : `<div class="empty">No requests here.</div>`;
+  const s = RQ.sync, coming = RQ.items.filter(c => COMING.has(c.state)).length;
+  let note = `${RQ.items.length} requests from everyone in the last ${RQ.days} days, newest first · ${coming} on the way.`;
+  if (s.enabled && s.ok) note += ` Titles that are ready are also in the "${esc(RQ.collection)}" collection in Jellyfin.`;
+  else if (s.enabled && s.ok === false) note += ` Jellyfin "${esc(RQ.collection)}" collection: last update failed (${esc(s.message)}).`;
+  $("#rqNote").innerHTML = note;
+}
+async function loadRequests() {
+  const el = $("#requests"); el.dataset.loaded = 1; $("#rqGrid").innerHTML = `<div class="empty">Loading requests…</div>`;
+  try {
+    RQ = await api("api/requests");
+    const cur = $("#rqWho").value;
+    $("#rqWho").innerHTML = `<option value="">Anyone</option>` + RQ.people.map(p => `<option${p === cur ? " selected" : ""}>${esc(p)}</option>`).join("");
+    drawRequests();
+  } catch (e) { $("#rqGrid").innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; delete el.dataset.loaded; }
+}
+$("#rqState").addEventListener("click", e => {
+  const c = e.target.closest(".chip"); if (!c) return;
+  rqFilter = c.dataset.v; $("#rqState").querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === c)); if (RQ) drawRequests();
+});
+$("#rqWho").addEventListener("change", () => RQ && drawRequests());
 
 async function loadForYou() {
   const el = $("#foryou"); el.dataset.loaded = 1; el.innerHTML = `<div class="empty">Looking at your library…</div>`;
@@ -376,7 +436,7 @@ api("api/meta").then(m => {
   chips($("#fGenres"), m.genres); chips($("#fProviders"), m.providers, true);
   $("#fNetwork").insertAdjacentHTML("beforeend", m.networks.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join(""));
 }).catch(e => toast("Couldn't load filter lists: " + e.message, 8000));
-show(["now","movies","foryou","browse","describe"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "now");
+show(["now","movies","foryou","browse","describe","requests"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "now");
 </script>
 </body>
 </html>

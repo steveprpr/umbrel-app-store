@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -927,6 +927,214 @@ def ai_parse(text):
     return p, picks, str(d.get("summary", ""))
 
 
+# ---------------------------------------------------------------- everyone's requests
+
+REQUESTS_DAYS = int(os.environ.get("REQUESTS_DAYS", "90"))
+JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin_server_1:8096").rstrip("/")
+JELLYFIN_KEY_FILE = os.environ.get("JELLYFIN_KEY_FILE", "/data/jellyfin_api_key")
+COLLECTION_NAME = os.environ.get("COLLECTION_NAME", "Family Requests")
+SYNC_MINUTES = max(5, int(os.environ.get("SYNC_MINUTES", "30")))
+
+_titles = {}  # (kind, tmdbId) -> (expires, info); outlives the short page cache
+_titles_lock = threading.Lock()
+_sync = {"enabled": False, "lastRun": None, "ok": None, "message": "not run yet", "count": 0,
+         "added": 0, "removed": 0, "collectionId": None}
+_sync_lock = threading.Lock()
+_sync_run = threading.Lock()  # one sync at a time (timer and the page's button)
+
+
+def title_info(kind, tmdb):
+    key = (kind, tmdb)
+    with _titles_lock:
+        hit = _titles.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    d = seerr("GET", f"/{'movie' if kind == 'movie' else 'tv'}/{tmdb}", ttl=0)
+    date = (d.get("releaseDate") if kind == "movie" else d.get("firstAirDate")) or ""
+    info = {"name": d.get("title") or d.get("name") or "?", "year": date[:4], "poster": d.get("posterPath"),
+            "backdrop": d.get("backdropPath"), "overview": d.get("overview") or ""}
+    with _titles_lock:
+        if len(_titles) > 5000:
+            _titles.clear()
+        _titles[key] = (time.time() + 86400, info)
+    return info
+
+
+def raw_requests(days=REQUESTS_DAYS):
+    """Every user's requests made in the last `days` days, newest first."""
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()[:19]
+    out, skip = [], 0
+    while skip < 2000:
+        page = seerr("GET", "/request", {"take": "100", "skip": str(skip), "filter": "all", "sort": "added"}, ttl=60)
+        results = page.get("results") or []
+        for r in results:
+            if (r.get("createdAt") or "")[:19] >= since:
+                out.append(r)
+        if len(results) < 100 or (results and (results[-1].get("createdAt") or "")[:19] < since):
+            break
+        skip += 100
+    return out
+
+
+def request_state(r):
+    """(state key, label) for one request, from the household's point of view."""
+    m = r.get("media") or {}
+    st, mst = r.get("status"), m.get("status")
+    if st == 1:
+        return "approval", "Waiting for approval"
+    if st == 3:
+        return "declined", "Declined"
+    if mst == 7:
+        return "removed", "Removed from library"
+    if mst == 5:
+        return "ready", "Ready to watch"
+    dl = (m.get("downloadStatus") or []) + (m.get("downloadStatus4k") or [])
+    if dl:
+        if any((d.get("size") or 0) > 0 and (d.get("sizeLeft") or 0) < (d.get("size") or 0) for d in dl):
+            return "downloading", "Downloading"
+        return "downloading", "Queued to download"
+    if mst == 4:
+        return "partial", "Some episodes ready"
+    if st == 4:
+        return "failed", "Couldn't download"
+    return "searching", "Looking for a download"
+
+
+def all_requests():
+    reqs = raw_requests()
+
+    def shape(r):
+        m = r.get("media") or {}
+        kind = "movie" if (r.get("type") or m.get("mediaType")) == "movie" else "tv"
+        tmdb = m.get("tmdbId")
+        info = safe(title_info, kind, tmdb) if tmdb else None
+        info = info or {"name": "?", "year": "", "poster": None, "backdrop": None, "overview": ""}
+        state, label = request_state(r)
+        dl = (m.get("downloadStatus") or []) + (m.get("downloadStatus4k") or [])
+        size = sum(d.get("size") or 0 for d in dl)
+        left = sum(d.get("sizeLeft") or 0 for d in dl)
+        eta = min((d.get("estimatedCompletionTime") for d in dl if d.get("estimatedCompletionTime")), default=None)
+        who = r.get("requestedBy") or {}
+        seasons = sorted(s.get("seasonNumber") for s in r.get("seasons") or [] if s.get("seasonNumber") is not None)
+        return {**info, "id": tmdb, "kind": kind, "requestId": r.get("id"), "created": r.get("createdAt"),
+                "who": who.get("displayName") or who.get("jellyfinUsername") or who.get("username") or "?",
+                "state": state, "stateLabel": label, "seasons": seasons,
+                "progress": round(100 * (size - left) / size) if size else None, "eta": eta,
+                "inJellyfin": bool(m.get("jellyfinMediaId")), "status": m.get("status") or 0}
+
+    with ThreadPoolExecutor(8) as ex:
+        items = list(ex.map(shape, reqs))
+    people = sorted({i["who"] for i in items}, key=str.lower)
+    with _sync_lock:
+        sync = dict(_sync)
+    sync["enabled"] = jellyfin_enabled()
+    return {"items": items, "people": people, "days": REQUESTS_DAYS, "collection": COLLECTION_NAME, "sync": sync}
+
+
+# Jellyfin "Requests" collection: everyone's requested titles that are in the library, so every login (and
+# Wholphin on the TVs) can see them. Kept in step every SYNC_MINUTES; only this app's collection is touched.
+
+def jellyfin_key():
+    return read_small(JELLYFIN_KEY_FILE)
+
+
+def jellyfin_enabled():
+    return len(jellyfin_key()) > 10
+
+
+def jellyfin(method, path, params=None):
+    if params:
+        path += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(JELLYFIN_URL + path, method=method, data=b"" if method == "POST" else None)
+    req.add_header("Authorization", f'MediaBrowser Client="TV Discover", Device="server", DeviceId="tv-discover", '
+                                    f'Version="{VERSION}", Token="{jellyfin_key()}"')
+    req.add_header("Accept", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError(f"Jellyfin rejected the saved API key ({e.code})")
+        raise RuntimeError(f"Jellyfin {e.code} on {path.split('?')[0]}: {e.read().decode(errors='replace')[:200]}")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise RuntimeError(f"can't reach Jellyfin at {JELLYFIN_URL}: {e}")
+    return json.loads(raw) if raw else {}
+
+
+def sync_collection():
+    if not _sync_run.acquire(blocking=False):
+        return
+    try:
+        _sync_collection()
+    finally:
+        _sync_run.release()
+
+
+def _sync_collection():
+    if not jellyfin_enabled():
+        with _sync_lock:
+            _sync.update(enabled=False, message=f"no Jellyfin API key saved in {JELLYFIN_KEY_FILE}")
+        return
+    started = dt.datetime.now().isoformat(timespec="seconds")
+    try:
+        reqs = raw_requests()  # newest first
+        wanted, seen = [], set()
+        for r in reqs:
+            jid = ((r.get("media") or {}).get("jellyfinMediaId") or "").replace("-", "").lower()
+            if jid and jid not in seen:
+                seen.add(jid)
+                wanted.append(jid)
+        admin = next((u for u in jellyfin("GET", "/Users") if (u.get("Policy") or {}).get("IsAdministrator")), None)
+        if not admin:
+            raise RuntimeError("no Jellyfin admin user found")
+        uid = admin["Id"]
+        # Only ids Jellyfin still has (a title deleted since the request would make the call fail).
+        present = set()
+        for i in range(0, len(wanted), 100):
+            got = jellyfin("GET", "/Items", {"userId": uid, "ids": ",".join(wanted[i:i + 100]),
+                                             "enableImages": "false"})
+            present |= {x["Id"].replace("-", "").lower() for x in got.get("Items") or []}
+        wanted = [w for w in wanted if w in present]
+        found = jellyfin("GET", "/Items", {"userId": uid, "includeItemTypes": "BoxSet", "recursive": "true",
+                                           "searchTerm": COLLECTION_NAME, "enableImages": "false"})
+        coll = next((x for x in found.get("Items") or [] if x.get("Name") == COLLECTION_NAME), None)
+        added = removed = 0
+        if not coll:
+            if not wanted:
+                raise RuntimeError("nothing requested is in the library yet")
+            coll = jellyfin("POST", "/Collections", {"name": COLLECTION_NAME, "ids": ",".join(wanted[:100])})
+            added = min(len(wanted), 100)
+            have = set(wanted[:100])
+        else:
+            kids = jellyfin("GET", "/Items", {"userId": uid, "parentId": coll["Id"], "enableImages": "false"})
+            have = {x["Id"].replace("-", "").lower() for x in kids.get("Items") or []}
+        cid = coll["Id"]
+        add = [w for w in wanted if w not in have]
+        drop = [h for h in have if h not in set(wanted)]
+        for i in range(0, len(add), 100):
+            jellyfin("POST", f"/Collections/{cid}/Items", {"ids": ",".join(add[i:i + 100])})
+        for i in range(0, len(drop), 100):
+            jellyfin("DELETE", f"/Collections/{cid}/Items", {"ids": ",".join(drop[i:i + 100])})
+        added += len(add)
+        removed = len(drop)
+        with _sync_lock:
+            _sync.update(enabled=True, lastRun=started, ok=True, count=len(wanted), added=added, removed=removed,
+                         collectionId=cid, message=f"{len(wanted)} titles in \"{COLLECTION_NAME}\"")
+        if add or drop:
+            print(f"sync: {COLLECTION_NAME}: +{added} -{removed}, {len(wanted)} titles", flush=True)
+    except Exception as e:  # noqa: BLE001 - report on the page and try again next time
+        print(f"sync failed: {e}", flush=True)
+        with _sync_lock:
+            _sync.update(enabled=True, lastRun=started, ok=False, message=str(e))
+
+
+def sync_loop():
+    time.sleep(20)
+    while True:
+        sync_collection()
+        time.sleep(SYNC_MINUTES * 60)
+
+
 # ---------------------------------------------------------------- web server
 
 def load_page():
@@ -976,6 +1184,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, discover(q))
             if path == "/api/search":
                 return self._send(200, search(q.get("q", ""), q.get("kind", "tv")))
+            if path == "/api/requests":
+                return self._send(200, all_requests())
+            if path == "/api/requests/sync" and method == "POST":
+                sync_collection()
+                return self._send(200, {"sync": {**_sync, "enabled": jellyfin_enabled()}})
             if path == "/api/movies/rows":
                 return self._send(200, {"rows": movie_rows()})
             if path == "/api/movies/browse":
@@ -1017,4 +1230,5 @@ PAGE = "<!doctype html><title>TV Discover</title><p>page.html is missing.</p>"
 
 if __name__ == "__main__":
     print(f"TV Discover {VERSION} on :{PORT}, Seerr {SEERR_URL}, region {REGION}", flush=True)
+    threading.Thread(target=sync_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
