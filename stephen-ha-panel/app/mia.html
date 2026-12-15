@@ -13,6 +13,7 @@
   #wrap { display: -webkit-flex; display: flex; height: 100%; padding: 14px; }
   .col { -webkit-flex: 1; flex: 1; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
   .col + .col { margin-left: 14px; }
+  .col { min-width: 0; width: 0; }
   .card { background: #1b1720; border-radius: 18px; padding: 12px 14px; margin-bottom: 12px; }
   .card:last-child { margin-bottom: 0; }
   .row { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
@@ -35,6 +36,13 @@
   #dim { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #000; display: none; z-index: 9; }
   #dimclock { position: absolute; width: 100%; top: 44%; text-align: center; font-size: 64px; font-weight: 200; color: #3a3030; }
   .sp { height: 8px; }
+  input { font: inherit; font-size: 19px; height: 56px; -webkit-flex: 1; flex: 1; min-width: 0; border: 0; border-radius: 14px; padding: 0 14px; background: #2c2632; color: #f1e9de; -webkit-appearance: none; -webkit-user-select: text; user-select: text; }
+  input + button { margin-left: 8px; }
+  #favs { margin-top: 4px; }
+  #favs button { margin: 8px 8px 0 0; height: 52px; }
+  #favs button.x { background: #5a2a2a; }
+  button.small { height: 36px; font-size: 15px; min-width: 0; }
+  #snd { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -50,6 +58,12 @@
       <div class="sp"></div>
       <div class="row"><button class="big" onclick="send({action:'all_on'})">All on</button><button class="big" onclick="send({action:'all_off'})">All off</button><button class="big" onclick="dim()">Dim screen</button></div>
     </div>
+    <div class="card">
+      <h2>Speaker</h2>
+      <div class="row"><button class="big" onclick="send({action:'sound',which:'nature'})">Nature sounds</button><button class="big" onclick="send({action:'sound',which:'sleep'})">Sleep music</button><button class="big" onclick="send({action:'stop'})">Stop</button></div>
+      <div class="sp"></div>
+      <div class="row"><span id="snd" class="sub grow">-</span><button onclick="send({action:'volume',dir:'down'})">Vol &#8722;</button><button onclick="send({action:'volume',dir:'up'})">Vol +</button></div>
+    </div>
   </div>
   <div class="col">
     <div class="card">
@@ -61,10 +75,9 @@
       <div id="times"></div>
     </div>
     <div class="card">
-      <h2>Sounds</h2>
-      <div class="row"><button class="big" onclick="send({action:'sound',which:'nature'})">Nature</button><button class="big" onclick="send({action:'sound',which:'sleep'})">Sleep music</button><button class="big" onclick="send({action:'stop'})">Stop</button></div>
-      <div class="sp"></div>
-      <div class="row"><span id="snd" class="sub grow">-</span><button onclick="send({action:'volume',dir:'down'})">Vol &#8722;</button><button onclick="send({action:'volume',dir:'up'})">Vol +</button></div>
+      <div class="row"><h2 class="grow">Music</h2><button id="editbtn" class="small" onclick="toggleEdit()">Edit</button></div>
+      <div class="row"><input id="q" type="text" placeholder="What do you want to hear?" autocomplete="off" autocorrect="off" onkeydown="if(event.keyCode===13){playQ();}"><button onclick="playQ()">Play</button><button onclick="saveQ()">&#9733; Save</button></div>
+      <div id="favs"></div>
     </div>
   </div>
 </div>
@@ -100,6 +113,12 @@
       setTimeout(refresh, 600); setTimeout(refresh, 2500);
     });
   }
+  var editing = false;
+  function playQ() { var q = $('q').value.replace(/^\s+|\s+$/g, ''); if (q) { $('q').blur(); send({ action: 'music', q: q }); } }
+  function saveQ() { var q = $('q').value.replace(/^\s+|\s+$/g, ''); if (q) { send({ action: 'fav_add', q: q }); } }
+  function toggleEdit() { editing = !editing; $('editbtn').innerHTML = editing ? 'Done' : 'Edit'; if (S) render(); }
+  function fav(i) { if (!S) return; var f = S.favs[i]; if (editing) send({ action: 'fav_remove', q: f }); else send({ action: 'music', q: f }); }
+  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function flip(id) { if (S) send({ action: 'toggle', id: id, on: !S.toggles[id] }); }
   function fmt(t) { var p = t.split(':'), h = +p[0], ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return h + ':' + p[1] + ' <span class="sub">' + ap + '</span>'; }
   function render() {
@@ -124,6 +143,12 @@
       h += '<button onclick="send({action:\'time\',id:\'' + id + '\',delta:15})">+15</button></div>';
     }
     $('times').innerHTML = h;
+    h = '';
+    for (i = 0; i < (S.favs || []).length; i++) {
+      h += '<button class="' + (editing ? 'x' : '') + '" onclick="fav(' + i + ')">' + (editing ? '&#10005; ' : '&#9835; ') + esc(S.favs[i]) + '</button>';
+    }
+    if (!h) h = '<span class="sub">Type a song, artist or playlist and tap Save to keep it here.</span>';
+    $('favs').innerHTML = h;
     var a = S.toggles['input_boolean.mia_sunrise_alarm'], b = S.toggles['input_boolean.mia_sunset'];
     $('sw_sunrise').className = 'sw' + (a ? ' on' : ''); $('sw_sunrise').innerHTML = a ? 'On' : 'Off';
     $('sw_sunset').className = 'sw' + (b ? ' on' : ''); $('sw_sunset').innerHTML = b ? 'On' : 'Off';
@@ -132,13 +157,13 @@
     else if (S.running['script.mia_sunset_run']) st = 'Sunset is running';
     $('status').innerHTML = st;
     var sp = S.speaker, v = sp.vol == null ? '' : ' &middot; volume ' + Math.round(sp.vol * 100) + '%';
-    $('snd').innerHTML = (sp.state === 'playing' ? 'Playing' + (sp.title ? ': ' + sp.title : '') : sp.state === 'unavailable' ? 'Speaker offline' : 'Quiet') + v;
+    $('snd').innerHTML = (sp.state === 'playing' ? 'Playing' + (sp.title ? ': ' + esc(sp.title) : '') : sp.state === 'unavailable' ? 'Speaker offline' : 'Quiet') + v;
   }
   function clock() {
     var d = new Date(), h = d.getHours() % 12 || 12, m = d.getMinutes();
     var t = h + ':' + (m < 10 ? '0' : '') + m;
     $('clock').innerHTML = t; $('dimclock').innerHTML = t;
-    if ($('dim').style.display !== 'block' && d.getTime() - lastTouch > 120000) dim();
+    if ($('dim').style.display !== 'block' && document.activeElement !== $('q') && d.getTime() - lastTouch > 120000) dim();
   }
   function dim() { $('dim').style.display = 'block'; }
   function wake() { lastTouch = new Date().getTime(); $('dim').style.display = 'none'; refresh(); }

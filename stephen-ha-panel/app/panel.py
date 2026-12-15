@@ -1,14 +1,15 @@
 """HA iPad Panel server (Python stdlib only).
 
 Serves two pages that Safari 12 on the iPad mini 2 can run:
-  /         energy screenshot page (image from the renderer container)
-  /mia      Mia's room control page
+  /, /mia   Mia's room control page
+  /energy   energy screenshot page (image from the renderer container)
 and a small API that can only touch Mia's room entities in Home Assistant.
 The HA token stays on the server (data/ha_token); the iPad never sees it.
 """
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -16,7 +17,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HA_URL = os.environ.get("HA_URL", "http://192.168.10.10:8123").rstrip("/")
-TOKEN_FILE = os.environ.get("HA_TOKEN_FILE", "/secrets/ha_token")
+TOKEN_FILE = os.environ.get("HA_TOKEN_FILE", "/data/ha_token")
+FAVS_FILE = os.environ.get("FAVS_FILE", "/data/music_favorites.json")
+# The speaker's name in the Google Home app (Google Assistant plays music there by name).
+GA_SPEAKER = os.environ.get("GA_SPEAKER_NAME", "Den speaker")
+DEFAULT_FAVS = ["Disney songs", "Kids pop hits", "Calm piano"]
 RENDERER_URL = os.environ.get("RENDERER_URL", "http://renderer:5000/")
 PORT = int(os.environ.get("PORT", "8080"))
 
@@ -85,9 +90,49 @@ def state():
         out["running"][eid] = get_state(eid)["state"] == "on"
     s = get_state(SPEAKER)
     a = s["attributes"]
+    out["favs"] = load_favs()
     out["speaker"] = {"state": s["state"], "vol": a.get("volume_level"),
                       "title": a.get("media_title") or a.get("media_artist") or ""}
     return out
+
+
+def load_favs():
+    try:
+        with open(FAVS_FILE) as f:
+            favs = json.load(f)
+        return [str(x)[:60] for x in favs if str(x).strip()][:24]
+    except (OSError, ValueError):
+        return list(DEFAULT_FAVS)
+
+
+def save_favs(favs):
+    tmp = FAVS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(favs, f)
+    os.replace(tmp, FAVS_FILE)
+
+
+def clamp_volume_later():
+    """Google Assistant picks its own volume; pull it back under the cap a few times."""
+    def run():
+        for wait in (4, 6, 10):
+            time.sleep(wait)
+            try:
+                v = get_state(SPEAKER)["attributes"].get("volume_level")
+                if v is not None and v > MAX_VOL + 0.005:
+                    call("media_player", "volume_set", {"entity_id": SPEAKER, "volume_level": MAX_VOL})
+            except Exception:  # noqa: BLE001
+                pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+def clean_query(q):
+    q = " ".join(str(q or "").replace("\n", " ").split())[:60]
+    # Plain words only: this text is spoken to Google Assistant as a command.
+    q = "".join(ch for ch in q if ch.isalnum() or ch in " '&-.,!")
+    if not q:
+        raise ValueError("type what to play")
+    return q
 
 
 def act(req):
@@ -125,6 +170,18 @@ def act(req):
         call("media_player", "volume_set", {"entity_id": SPEAKER, "volume_level": START_VOL})
         call("media_player", "play_media", {"entity_id": SPEAKER, "media_content_id": url,
                                             "media_content_type": "music"})
+    elif a == "music":
+        q = clean_query(req.get("q"))
+        call("media_player", "volume_set", {"entity_id": SPEAKER, "volume_level": START_VOL})
+        call("google_assistant_sdk", "send_text_command", {"command": "play %s on %s" % (q, GA_SPEAKER)})
+        clamp_volume_later()
+    elif a == "fav_add":
+        q = clean_query(req.get("q"))
+        favs = [f for f in load_favs() if f.lower() != q.lower()]
+        save_favs((favs + [q])[-24:])
+    elif a == "fav_remove":
+        q = str(req.get("q") or "")
+        save_favs([f for f in load_favs() if f != q])
     elif a == "stop":
         call("media_player", "media_stop", {"entity_id": SPEAKER})
     elif a == "volume":
@@ -161,11 +218,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?", 1)[0]
         try:
-            if p == "/":
+            if p in ("/energy", "/energy/"):
                 return self.send(200, read_file("index.html"), "text/html; charset=utf-8")
-            if p in ("/mia", "/mia/"):
+            if p in ("/", "/mia", "/mia/"):
                 return self.send(200, read_file("mia.html"), "text/html; charset=utf-8")
-            if p == "/image.png":
+            if p in ("/image.png", "/energy/image.png"):
                 with urllib.request.urlopen(RENDERER_URL, timeout=20) as r:
                     return self.send(200, r.read(), r.headers.get("Content-Type", "image/png"))
             if p == "/health":
