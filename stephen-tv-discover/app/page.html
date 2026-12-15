@@ -103,7 +103,7 @@
   <section id="requests" hidden>
     <div class="frow">
       <div class="chips" id="rqState">
-        <span class="chip on" data-v="all">All</span><span class="chip" data-v="coming">On the way</span><span class="chip" data-v="ready">Ready to watch</span>
+        <span class="chip on" data-v="coming">On the way</span><span class="chip" data-v="all">All</span><span class="chip" data-v="ready">Ready to watch</span>
       </div>
       <label class="note">Requested by <select id="rqWho"><option value="">Anyone</option></select></label>
     </div>
@@ -267,7 +267,7 @@ $("#mMore").onclick = () => runMovies(true);
 ["#mDays", "#mSort", "#mHide"].forEach(s => $(s).addEventListener("change", () => runMovies()));
 
 // ---- everyone's requests
-let RQ = null, rqFilter = "all";
+let RQ = null, rqFilter = "coming";
 const COMING = new Set(["approval", "searching", "downloading", "partial", "failed"]);
 function ago(iso) {
   const d = (Date.now() - new Date(iso)) / 864e5;
@@ -292,7 +292,7 @@ function drawRequests() {
   $("#rqGrid").innerHTML = items.length ? items.map(rqCard).join("") : `<div class="empty">No requests here.</div>`;
   const s = RQ.sync, coming = RQ.items.filter(c => COMING.has(c.state)).length;
   let note = `${RQ.items.length} requests from everyone in the last ${RQ.days} days, newest first · ${coming} on the way.`;
-  if (s.enabled && s.ok) note += ` Titles that are ready are also in the "${esc(RQ.collection)}" collection in Jellyfin.`;
+  if (s.enabled && s.ok) note += ` Titles requested in the last ${RQ.collectionDays} days that are ready are also in the "${esc(RQ.collection)}" collection in Jellyfin.`;
   else if (s.enabled && s.ok === false) note += ` Jellyfin "${esc(RQ.collection)}" collection: last update failed (${esc(s.message)}).`;
   $("#rqNote").innerHTML = note;
 }
@@ -391,7 +391,11 @@ $("#searchForm").onsubmit = async e => {
   e.preventDefault(); const q = $("#q").value.trim(); if (!q) return;
   const kind = searchKind;
   show("results"); $("#resTitle").textContent = `${kind === "movie" ? "Movies" : "Shows"} matching "${q}"`; $("#resGrid").innerHTML = `<div class="empty">Searching…</div>`;
-  try { fill($("#resGrid"), (await api("api/search?kind=" + kind + "&q=" + encodeURIComponent(q))).items, kind === "movie" ? "No movies found." : "No TV shows found."); }
+  try {
+    const r = await api("api/search?kind=" + kind + "&q=" + encodeURIComponent(q));
+    if (r.title) $("#resTitle").textContent = r.title;
+    fill($("#resGrid"), r.items, kind === "movie" ? "No movies found." : "No TV shows found.");
+  }
   catch (err) { $("#resGrid").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 };
 

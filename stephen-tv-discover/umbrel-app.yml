@@ -4,7 +4,7 @@ name: TV Discover
 tagline: Find new TV shows and movies, filter them, describe what you like, request in one click
 icon: https://getumbrel.github.io/umbrel-apps-gallery/jellyseerr/icon.svg
 category: media
-version: "0.3.0"
+version: "0.3.2"
 port: 8790
 description: >-
   A TV-only discovery page for Stephen's media stack. Shows what's trending today and this week, new
@@ -19,7 +19,7 @@ description: >-
   The Requests tab shows everyone's requests from the last 90 days: who asked, and whether each is ready,
   downloading or still being looked for. With a Jellyfin API key saved at
   app-data/stephen-tv-discover/data/jellyfin_api_key, the app also keeps a "Family Requests" collection in
-  Jellyfin with the requested titles that are ready, so every login and the TVs can see them.
+  Jellyfin with the titles requested in the last 14 days that are ready, so every login and the TVs can see them.
   Data comes from Seerr (TMDB), using Seerr's own API key read from its settings, so no other account is needed.
   Optional: save an OpenRouter API key at app-data/stephen-tv-discover/data/ai_api_key to let an AI model
   read the "describe" box (default model anthropic/claude-haiku-5.5; change it in data/ai_model).
@@ -31,7 +31,7 @@ repo: https://github.com/steveprpr/umbrel-app-store
 support: https://github.com/steveprpr/umbrel-app-store/issues
 gallery: []
 releaseNotes: >-
-  0.3.0: new Requests tab with everyone's requests and download progress, and an optional "Family Requests" collection in Jellyfin. 0.2.0: new Movies tab with new releases first, a browse-all grid for the last year, movie search and one-click movie requests. 0.1.4: the describe box names strong matches it hid because you already have them. 0.1.3: describe results rank anime and kids shows lower unless you ask for them. 0.1.2: the describe box understands topics ("I like golf tv shows", "sports documentaries") and finds niche shows by TMDB keyword. 0.1.1: multi-word searches and show names in the describe box now work (Seerr rejected "+" in queries); requested shows say "Requested"; fewer obscure titles in the New and Best rated rows. 0.1.0: initial release.
+  0.3.2: searching a channel name ("History Channel", "HGTV") lists its most popular shows, and the network filter adds History, Discovery, A&E, TLC, HGTV, AMC+, MGM+ and other channels; the streaming filter lists the popular subscription services (Netflix, Prime Video, Hulu, Disney+, HBO Max, Apple TV, Peacock, Paramount+, Starz and more). 0.3.1: the Requests tab opens on requests still on the way, and the Family Requests collection keeps only the last 14 days of requests. 0.3.0: new Requests tab with everyone's requests and download progress, and an optional "Family Requests" collection in Jellyfin. 0.2.0: new Movies tab with new releases first, a browse-all grid for the last year, movie search and one-click movie requests. 0.1.4: the describe box names strong matches it hid because you already have them. 0.1.3: describe results rank anime and kids shows lower unless you ask for them. 0.1.2: the describe box understands topics ("I like golf tv shows", "sports documentaries") and finds niche shows by TMDB keyword. 0.1.1: multi-word searches and show names in the describe box now work (Seerr rejected "+" in queries); requested shows say "Requested"; fewer obscure titles in the New and Best rated rows. 0.1.0: initial release.
 dependencies:
   - jellyseerr
 path: ""

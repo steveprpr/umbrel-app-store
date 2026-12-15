@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.0"
+VERSION = "0.3.2"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -36,6 +36,11 @@ NETWORKS = {
     "netflix": 213, "hbo": 49, "max": 3186, "apple": 2552, "disney": 2739, "hulu": 453,
     "prime": 1024, "fx": 88, "amc": 174, "peacock": 3353, "paramount": 4330, "showtime": 67,
     "starz": 318, "nbc": 6, "cbs": 16, "abc": 2, "fox": 19, "bbc": 4,
+    "history": 65, "discovery": 64, "natgeo": 43, "ae": 129, "tlc": 84, "hgtv": 210,
+    "bravo": 74, "usa": 30, "tnt": 41, "tbs": 68, "comedycentral": 47, "adultswim": 80, "cartoon": 56,
+    "nick": 13, "mtv": 33, "syfy": 77, "lifetime": 34, "freeform": 1267, "cw": 71, "pbs": 14,
+    "animalplanet": 91, "amcplus": 4661, "mgmplus": 922, "crunchyroll": 1112, "youtube": 1436,
+    "acorn": 2697, "hallmark": 384, "discoveryplus": 4353,
 }
 NETWORK_WORDS = {
     "netflix": "netflix", "hbo": "hbo", "max": "max", "apple": "apple", "apple tv": "apple",
@@ -43,7 +48,23 @@ NETWORK_WORDS = {
     "amazon": "prime", "prime video": "prime", "fx": "fx", "amc": "amc", "peacock": "peacock",
     "paramount": "paramount", "paramount+": "paramount", "showtime": "showtime", "starz": "starz",
     "nbc": "nbc", "cbs": "cbs", "abc": "abc", "fox": "fox", "bbc": "bbc",
+    "history channel": "history", "discovery channel": "discovery",
+    "national geographic": "natgeo", "nat geo": "natgeo", "a&e": "ae", "tlc": "tlc", "hgtv": "hgtv",
+    "bravo tv": "bravo", "usa network": "usa", "tnt": "tnt", "tbs": "tbs",
+    "comedy central": "comedycentral", "adult swim": "adultswim", "cartoon network": "cartoon",
+    "nickelodeon": "nick", "mtv": "mtv", "syfy": "syfy", "lifetime channel": "lifetime",
+    "the cw": "cw", "pbs": "pbs", "animal planet": "animalplanet",
+    "amc+": "amcplus", "amc plus": "amcplus", "mgm+": "mgmplus", "mgm plus": "mgmplus", "epix": "mgmplus",
+    "crunchyroll": "crunchyroll", "youtube premium": "youtube", "youtube red": "youtube", "acorn tv": "acorn",
+    "hallmark": "hallmark", "discovery+": "discoveryplus", "discovery plus": "discoveryplus",
+    "hbo max": "max", "prime video": "prime", "amazon prime": "prime", "disney plus": "disney",
+    "paramount plus": "paramount", "apple tv plus": "apple", "peacock tv": "peacock",
 }
+# Extra names that only count when they are the whole search ("history", "history shows"), since as a
+# word in a description they usually mean the topic, not the channel.
+NETWORK_SEARCH_ONLY = {"history": "history", "a and e": "ae", "a&e network": "ae", "cw": "cw", "usa": "usa",
+                       "nat geo wild": "natgeo", "discovery": "discovery", "bravo": "bravo",
+                       "lifetime": "lifetime", "freeform": "freeform", "nick": "nick", "sci fi": "syfy", "scifi": "syfy"}
 
 # Words in a description -> TMDB TV genre ids.
 GENRE_WORDS = {
@@ -382,6 +403,39 @@ def for_you():
     return {"items": items, "basis": [n for n in names if n]}
 
 
+# Popular subscription services, in the order they're shown. Matched against TMDB's provider names
+# (normalised), so renames like "HBO Max"/"Max" or "Apple TV+"/"Apple TV" both match.
+POPULAR_SERVICES = [
+    "netflix", "amazonprimevideo", "hulu", "disneyplus", "hbomax|max", "appletvplus|appletv", "peacockpremium",
+    "paramountpluspremium|paramountpluswithshowtime|paramountplus", "paramountplusessential", "starz", "mgmplus",
+    "amcplus", "showtime", "britbox", "acorntv", "crunchyroll", "discoveryplus", "shudder", "betplus",
+    "hallmarkplus|hallmarkmovies", "sundancenow", "thecriterionchannel|criterionchannel", "mubi", "pbs",
+    "youtubepremium", "youtubetv", "slingtv", "fubotv", "philo", "tubitv|tubi", "plutotv", "theroku channel|therokuchannel",
+    "freevee|amazonfreevee",
+]
+
+
+def _norm_provider(name):
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower().replace("+", "plus"))
+
+
+def popular_providers(providers):
+    by_name = {}
+    for p in providers:
+        by_name.setdefault(_norm_provider(p.get("name")), p)
+    out, used = [], set()
+    for alts in POPULAR_SERVICES:
+        for alt in alts.split("|"):
+            p = by_name.get(alt.replace(" ", ""))
+            if p and p["id"] not in used:
+                used.add(p["id"])
+                out.append(p)
+                break
+    if len(out) < 8:  # names changed a lot: fall back to TMDB's own ordering
+        out = sorted(providers, key=lambda p: p.get("displayPriority", 999))[:40]
+    return out
+
+
 def meta():
     def net(key, nid):
         d = safe(seerr, "GET", f"/network/{nid}", ttl=7 * 86400)
@@ -391,7 +445,7 @@ def meta():
         nets = [n for n in ex.map(lambda kv: net(*kv), NETWORKS.items()) if n]
     genres = safe(seerr, "GET", "/genres/tv", ttl=7 * 86400) or []
     providers = safe(seerr, "GET", "/watchproviders/tv", {"watchRegion": REGION}, ttl=86400) or []
-    providers = sorted(providers, key=lambda p: p.get("displayPriority", 999))[:40]
+    providers = popular_providers(providers)
     return {
         "genres": [{"id": g["id"], "name": g["name"]} for g in genres],
         "networks": sorted(nets, key=lambda n: n["name"].lower()),
@@ -433,11 +487,37 @@ def discover(q):
             "totalPages": data.get("totalPages", 1), "totalResults": data.get("totalResults", 0)}
 
 
+def network_of_search(text):
+    """'History Channel', 'shows on history', 'HGTV shows' -> a NETWORKS key, else None."""
+    t = re.sub(r"[^a-z0-9&+ ]", " ", text.lower())
+    t = re.sub(r"\b(?:shows?|series|tv|on|from|the|channel|network|programs?|what's|whats|new|best|popular|all)\b",
+               " ", t)
+    t = " ".join(t.split())
+    if not t:
+        return None
+    names = {**{k.replace("the ", "").replace(" channel", "").replace(" network", ""): v
+                for k, v in NETWORK_WORDS.items()}, **NETWORK_SEARCH_ONLY}
+    return names.get(t)
+
+
 def search(text, kind="tv"):
     data = seerr("GET", "/search", {"query": text})
     if kind == "movie":
         return {"items": movie_cards(data.get("results"))}
-    return {"items": cards(data.get("results"))}
+    net = network_of_search(text)
+    if not net:
+        return {"items": cards(data.get("results"))}
+    # A network name: its most popular shows first, then any shows whose title matches.
+    with ThreadPoolExecutor(2) as ex:
+        pages = list(ex.map(lambda pg: safe(seerr, "GET", "/discover/tv",
+                                            {"network": NETWORKS[net], "sortBy": "popularity.desc", "page": pg}),
+                            (1, 2)))
+    results = [r for pg in pages if pg for r in pg.get("results") or []]
+    items = cards(results)
+    seen = {c["id"] for c in items}
+    items += [c for c in cards(data.get("results")) if c["id"] not in seen]
+    name = (safe(seerr, "GET", f"/network/{NETWORKS[net]}", ttl=7 * 86400) or {}).get("name") or net
+    return {"items": items, "title": f"Popular shows on {name}"}
 
 
 def similar(tid):
@@ -933,6 +1013,7 @@ REQUESTS_DAYS = int(os.environ.get("REQUESTS_DAYS", "90"))
 JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin_server_1:8096").rstrip("/")
 JELLYFIN_KEY_FILE = os.environ.get("JELLYFIN_KEY_FILE", "/data/jellyfin_api_key")
 COLLECTION_NAME = os.environ.get("COLLECTION_NAME", "Family Requests")
+COLLECTION_DAYS = int(os.environ.get("COLLECTION_DAYS", "14"))  # only recent requests go in the collection
 SYNC_MINUTES = max(5, int(os.environ.get("SYNC_MINUTES", "30")))
 
 _titles = {}  # (kind, tmdbId) -> (expires, info); outlives the short page cache
@@ -1028,10 +1109,11 @@ def all_requests():
     with _sync_lock:
         sync = dict(_sync)
     sync["enabled"] = jellyfin_enabled()
-    return {"items": items, "people": people, "days": REQUESTS_DAYS, "collection": COLLECTION_NAME, "sync": sync}
+    return {"items": items, "people": people, "days": REQUESTS_DAYS, "collection": COLLECTION_NAME,
+            "collectionDays": COLLECTION_DAYS, "sync": sync}
 
 
-# Jellyfin "Requests" collection: everyone's requested titles that are in the library, so every login (and
+# Jellyfin "Family Requests" collection: everyone's titles requested in the last COLLECTION_DAYS that are in the library, so every login (and
 # Wholphin on the TVs) can see them. Kept in step every SYNC_MINUTES; only this app's collection is touched.
 
 def jellyfin_key():
@@ -1077,7 +1159,7 @@ def _sync_collection():
         return
     started = dt.datetime.now().isoformat(timespec="seconds")
     try:
-        reqs = raw_requests()  # newest first
+        reqs = raw_requests(COLLECTION_DAYS)  # newest first
         wanted, seen = [], set()
         for r in reqs:
             jid = ((r.get("media") or {}).get("jellyfinMediaId") or "").replace("-", "").lower()
