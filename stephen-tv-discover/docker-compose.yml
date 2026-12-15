@@ -18,9 +18,9 @@ services:
       - -c
       - >-
         mkdir -p /tmp/app && cd /tmp/app &&
-        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/a9dab7f2ab5b8ecc45ea98762a75bcdc85e32167/stephen-tv-discover/app/tvdiscover.py"
-        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/a9dab7f2ab5b8ecc45ea98762a75bcdc85e32167/stephen-tv-discover/app/page.html"
-        && printf '%s  tvdiscover.py\n%s  page.html\n' ada77f21d7daa9edf1743a77dc5b06a8d1015cd021d3294040da61608b8849d9 f2fea1f452e5ab6dc654e3c49a03986fccce861ad857dc24632c734c32e2cba3 | sha256sum -c - >/dev/null;
+        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/98d1903d2c1960d682652a346d20ccbd48e0273b/stephen-tv-discover/app/tvdiscover.py"
+        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/98d1903d2c1960d682652a346d20ccbd48e0273b/stephen-tv-discover/app/page.html"
+        && printf '%s  tvdiscover.py\n%s  page.html\n' 7e4e7906f6e56ec30d7f07c65d2f67d890bbf57d7d61276b71129611d06f9343 34c59283712d652a675703af7c76c92bbe335032d9421901ad4c00db98af01f1 | sha256sum -c - >/dev/null;
         then exec python -u /tmp/app/tvdiscover.py;
         else echo "WARN: pinned download failed or hash mismatch; running the installed copy"; exec python -u /app/tvdiscover.py; fi
     environment:
@@ -38,6 +38,7 @@ services:
       - JELLYFIN_URL=http://jellyfin_server_1:8096
       - COLLECTION_NAME=Family Requests
       - REQUESTS_DAYS=90
+      - COLLECTION_DAYS=14
     volumes:
       - ${APP_DATA_DIR}/app:/app:ro
       - ${APP_DATA_DIR}/data:/data:ro
