@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Mia's Room">
+<title>Mia's Room</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+  html, body { margin: 0; height: 100%; background: #0d0b10; color: #f1e9de; font-family: -apple-system, "Helvetica Neue", sans-serif; overflow: hidden; }
+  #wrap { display: -webkit-flex; display: flex; height: 100%; padding: 14px; }
+  .col { -webkit-flex: 1; flex: 1; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+  .col + .col { margin-left: 14px; }
+  .card { background: #1b1720; border-radius: 18px; padding: 12px 14px; margin-bottom: 12px; }
+  .card:last-child { margin-bottom: 0; }
+  .row { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+  .grow { -webkit-flex: 1; flex: 1; }
+  h1 { font-size: 30px; font-weight: 600; margin: 0; }
+  h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; color: #e7c79a; }
+  .sub { font-size: 15px; color: #a99f94; }
+  button { font: inherit; font-size: 19px; color: #f1e9de; background: #2c2632; border: 0; border-radius: 14px; height: 56px; min-width: 64px; padding: 0 12px; margin-left: 8px; }
+  button:first-child { margin-left: 0; }
+  button.on { background: #e7a44a; color: #1b1205; font-weight: 600; }
+  button.big { -webkit-flex: 1; flex: 1; }
+  button:active { opacity: .6; }
+  .bulb { font-size: 22px; font-weight: 600; width: 92px; }
+  .bulb small { display: block; font-size: 14px; font-weight: 400; color: #a99f94; }
+  .time { font-size: 28px; font-weight: 600; width: 104px; text-align: center; }
+  .lbl { font-size: 18px; }
+  .sw { width: 104px; }
+  #clock { font-size: 30px; font-weight: 300; }
+  #msg { font-size: 15px; color: #f39a6b; height: 18px; margin-top: 2px; }
+  #dim { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #000; display: none; z-index: 9; }
+  #dimclock { position: absolute; width: 100%; top: 44%; text-align: center; font-size: 64px; font-weight: 200; color: #3a3030; }
+  .sp { height: 8px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div class="col">
+    <div class="card row">
+      <div class="grow"><h1>Mia's Room</h1><div id="status" class="sub">Connecting...</div><div id="msg"></div></div>
+      <div id="clock"></div>
+    </div>
+    <div class="card">
+      <h2>Lights</h2>
+      <div id="lights"></div>
+      <div class="sp"></div>
+      <div class="row"><button class="big" onclick="send({action:'all_on'})">All on</button><button class="big" onclick="send({action:'all_off'})">All off</button><button class="big" onclick="dim()">Dim screen</button></div>
+    </div>
+  </div>
+  <div class="col">
+    <div class="card">
+      <h2>Schedule</h2>
+      <div class="row"><span class="lbl grow">Sunrise alarm</span><button id="sw_sunrise" class="sw" onclick="flip('input_boolean.mia_sunrise_alarm')">-</button></div>
+      <div class="sp"></div>
+      <div class="row"><span class="lbl grow">Bedtime sunset</span><button id="sw_sunset" class="sw" onclick="flip('input_boolean.mia_sunset')">-</button></div>
+      <div class="sp"></div>
+      <div id="times"></div>
+    </div>
+    <div class="card">
+      <h2>Sounds</h2>
+      <div class="row"><button class="big" onclick="send({action:'sound',which:'nature'})">Nature</button><button class="big" onclick="send({action:'sound',which:'sleep'})">Sleep music</button><button class="big" onclick="send({action:'stop'})">Stop</button></div>
+      <div class="sp"></div>
+      <div class="row"><span id="snd" class="sub grow">-</span><button onclick="send({action:'volume',dir:'down'})">Vol &#8722;</button><button onclick="send({action:'volume',dir:'up'})">Vol +</button></div>
+    </div>
+  </div>
+</div>
+<div id="dim" onclick="wake()"><div id="dimclock"></div></div>
+<script>
+  // ES5 only: the iPad mini 2 runs Safari 12. Plain XHR, no fetch/arrow functions.
+  var S = null, busy = false, lastTouch = new Date().getTime();
+  var LEVELS = [25, 50, 75, 100];
+  var TIMES = [['input_datetime.mia_wake_time', 'Wake (weekdays)'], ['input_datetime.mia_weekend_wake_time', 'Wake (weekends)'], ['input_datetime.mia_bedtime', 'Bedtime']];
+  function $(id) { return document.getElementById(id); }
+  function xhr(method, url, body, cb) {
+    var x = new XMLHttpRequest();
+    x.open(method, url, true);
+    x.timeout = 12000;
+    if (body) { x.setRequestHeader('Content-Type', 'application/json'); x.setRequestHeader('X-Mia-Panel', '1'); }
+    x.onload = function () { var j = null; try { j = JSON.parse(x.responseText); } catch (e) {} cb(x.status, j); };
+    x.onerror = x.ontimeout = function () { cb(0, null); };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+  function msg(t) { $('msg').innerHTML = t || ''; }
+  function refresh() {
+    xhr('GET', '/api/mia/state?t=' + new Date().getTime(), null, function (code, j) {
+      if (code === 200 && j) { S = j; render(); msg(''); }
+      else { $('status').innerHTML = 'Not connected to Home Assistant'; msg(j && j.error ? j.error : ''); }
+    });
+  }
+  function send(body) {
+    if (busy) return;
+    busy = true; msg('');
+    xhr('POST', '/api/mia/action', body, function (code, j) {
+      busy = false;
+      if (code !== 200) msg('That didn\'t work' + (j && j.error ? ': ' + j.error : ''));
+      setTimeout(refresh, 600); setTimeout(refresh, 2500);
+    });
+  }
+  function flip(id) { if (S) send({ action: 'toggle', id: id, on: !S.toggles[id] }); }
+  function fmt(t) { var p = t.split(':'), h = +p[0], ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return h + ':' + p[1] + ' <span class="sub">' + ap + '</span>'; }
+  function render() {
+    var h = '', i, j, L;
+    for (i = 0; i < S.lights.length; i++) {
+      L = S.lights[i];
+      h += '<div class="row" style="margin-bottom:8px"><div class="bulb">Sun ' + (i + 1) + '<small>' + (!L.ok ? 'offline' : L.on ? L.pct + '%' : 'off') + '</small></div>';
+      h += '<button class="' + (L.on ? '' : 'on') + '" onclick="send({action:\'light\',id:\'' + L.id + '\',pct:0})">Off</button>';
+      for (j = 0; j < LEVELS.length; j++) {
+        var near = L.on && Math.abs(L.pct - LEVELS[j]) <= 12;
+        h += '<button class="grow' + (near ? ' on' : '') + '" onclick="send({action:\'light\',id:\'' + L.id + '\',pct:' + LEVELS[j] + '})">' + LEVELS[j] + '%</button>';
+      }
+      h += '</div>';
+    }
+    $('lights').innerHTML = h;
+    h = '';
+    for (i = 0; i < TIMES.length; i++) {
+      var id = TIMES[i][0];
+      h += '<div class="row" style="margin-bottom:8px"><span class="lbl grow">' + TIMES[i][1] + '</span>';
+      h += '<button onclick="send({action:\'time\',id:\'' + id + '\',delta:-15})">&#8722;15</button>';
+      h += '<span class="time">' + fmt(S.times[id] || '00:00') + '</span>';
+      h += '<button onclick="send({action:\'time\',id:\'' + id + '\',delta:15})">+15</button></div>';
+    }
+    $('times').innerHTML = h;
+    var a = S.toggles['input_boolean.mia_sunrise_alarm'], b = S.toggles['input_boolean.mia_sunset'];
+    $('sw_sunrise').className = 'sw' + (a ? ' on' : ''); $('sw_sunrise').innerHTML = a ? 'On' : 'Off';
+    $('sw_sunset').className = 'sw' + (b ? ' on' : ''); $('sw_sunset').innerHTML = b ? 'On' : 'Off';
+    var st = 'Ready';
+    if (S.running['script.mia_sunrise_run']) st = 'Sunrise is running';
+    else if (S.running['script.mia_sunset_run']) st = 'Sunset is running';
+    $('status').innerHTML = st;
+    var sp = S.speaker, v = sp.vol == null ? '' : ' &middot; volume ' + Math.round(sp.vol * 100) + '%';
+    $('snd').innerHTML = (sp.state === 'playing' ? 'Playing' + (sp.title ? ': ' + sp.title : '') : sp.state === 'unavailable' ? 'Speaker offline' : 'Quiet') + v;
+  }
+  function clock() {
+    var d = new Date(), h = d.getHours() % 12 || 12, m = d.getMinutes();
+    var t = h + ':' + (m < 10 ? '0' : '') + m;
+    $('clock').innerHTML = t; $('dimclock').innerHTML = t;
+    if ($('dim').style.display !== 'block' && d.getTime() - lastTouch > 120000) dim();
+  }
+  function dim() { $('dim').style.display = 'block'; }
+  function wake() { lastTouch = new Date().getTime(); $('dim').style.display = 'none'; refresh(); }
+  document.addEventListener('touchstart', function () { lastTouch = new Date().getTime(); }, true);
+  document.addEventListener('mousedown', function () { lastTouch = new Date().getTime(); }, true);
+  clock(); refresh();
+  setInterval(clock, 5000);
+  setInterval(function () { if ($('dim').style.display !== 'block') refresh(); }, 5000);
+  // Reload every 6 hours to clear any Safari memory build-up.
+  setTimeout(function () { location.reload(); }, 6 * 60 * 60 * 1000);
+</script>
+</body>
+</html>
