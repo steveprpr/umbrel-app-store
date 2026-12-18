@@ -10,9 +10,10 @@ aired episodes. Older episodes are unmonitored and their files deleted through S
 unless someone is part-way through one. The keep tag overrides it.
 
 Download watchdog: every WATCH_EVERY_MIN minutes it reads the Sonarr and Radarr queues.
-A download that is running but has made no progress for STALL_HOURS, or that has made no
-progress at all for NO_PROGRESS_HOURS in any state (e.g. a magnet that never gets its
-file list), is removed from qBittorrent and blocklisted, so Sonarr/Radarr search for a
+A download that is running (or fetching its file list) but has made no progress for
+STALL_HOURS, that has run for SLOW_WINDOW_HOURS at a pace that would take more than
+SLOW_MAX_ETA_HOURS to finish, or that has made no progress for NO_PROGRESS_HOURS in any
+other state except waiting its turn in qBittorrent's queue, is removed from qBittorrent and blocklisted, so Sonarr/Radarr search for a
 different release. Downloads paused (stopped) by hand are left alone.
 """
 import datetime as dt
@@ -48,10 +49,12 @@ KEEP_TAG = env("KEEP_TAG", "keep").lower()
 ROLLING_RE = re.compile(r"^rolling(\d+)$")
 RUN_AT = env("RUN_AT", "03:30")
 PORT = int(env("PORT", "8080"))
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 WATCH_EVERY_MIN = int(env("WATCH_EVERY_MIN", "30"))
 STALL_HOURS = float(env("STALL_HOURS", "6"))
 NO_PROGRESS_HOURS = float(env("NO_PROGRESS_HOURS", "72"))
+SLOW_WINDOW_HOURS = float(env("SLOW_WINDOW_HOURS", "6"))
+SLOW_MAX_ETA_HOURS = float(env("SLOW_MAX_ETA_HOURS", "48"))
 WATCH_MAX_REMOVALS = int(env("WATCH_MAX_REMOVALS", "10"))
 WATCH_DRY_RUN = env("WATCH_DRY_RUN", "false").lower() != "false"
 
@@ -639,7 +642,7 @@ def scheduler():
 # ---------- download watchdog ----------
 
 WATCH_FILE = os.path.join(DATA_DIR, "download_watch.json")
-ACTIVE = ("downloading", "warning")   # qBittorrent is actually trying (incl. stalledDL)
+ACTIVE = ("downloading", "warning", "metadata")   # qBittorrent is actually trying (stalledDL, metaDL too)
 IGNORE = ("paused", "completed", "delay", "importing", "importpending", "imported", "failed", "failedpending")
 
 
@@ -657,6 +660,15 @@ def save_watch(w):
     os.replace(tmp, WATCH_FILE)
 
 
+def status_of(r):
+    st = (r.get("status") or "").lower()
+    # qBittorrent metaDL (magnet fetching its file list) shows as "queued" with a message;
+    # plain "queued" means waiting for a free slot in qBittorrent's queue.
+    if st == "queued" and "metadata" in (r.get("errorMessage") or "").lower():
+        return "metadata"
+    return st
+
+
 def queue_downloads(arr, app):
     """Group queue records by downloadId (a season pack has one record per episode)."""
     out = {}
@@ -665,13 +677,27 @@ def queue_downloads(arr, app):
         if not did or r.get("protocol") != "torrent":
             continue
         d = out.setdefault(did, {"app": app, "ids": [], "title": r.get("title", "?"),
-                                 "status": (r.get("status") or "").lower(),
+                                 "status": status_of(r),
                                  "tracked": (r.get("trackedDownloadState") or "").lower(),
                                  "size": 0, "sizeleft": 0})
         d["ids"].append(r["id"])
         d["size"] = max(d["size"], r.get("size") or 0)
         d["sizeleft"] = max(d["sizeleft"], r.get("sizeleft") or 0)
     return out
+
+
+def slow_eta_hours(e, now):
+    """Hours left at the pace of the last SLOW_WINDOW_HOURS, if it has been running that long."""
+    if e["status"] not in ACTIVE or not e.get("size") or now - e.get("last_inactive", now) < SLOW_WINDOW_HOURS * 3600:
+        return None
+    old = [x for x in e.get("samples", []) if x[0] <= now - SLOW_WINDOW_HOURS * 3600]
+    if not old:
+        return None
+    t0, left0 = old[-1]
+    rate = (left0 - e["sizeleft"]) / max(1, now - t0)   # bytes per second
+    if rate <= 0:
+        return None   # no progress at all: the stall rule handles it
+    return e["sizeleft"] / rate / 3600
 
 
 def check_downloads(trigger="schedule"):
@@ -699,6 +725,10 @@ def check_downloads(trigger="schedule"):
                 e["last_progress"] = now
             if d["status"] not in ACTIVE:
                 e["last_inactive"] = now
+                e["samples"] = []
+            elif d["size"]:
+                e["samples"] = [x for x in (o.get("samples") or []) if x[0] >= now - (SLOW_WINDOW_HOURS + 2) * 3600]
+                e["samples"].append([now, d["sizeleft"]])
             if d["status"] in IGNORE or d["tracked"] in ("importpending", "importing", "imported", "failedpending"):
                 if d["status"] == "paused":   # paused by hand: restart the clock when it is resumed
                     e["last_progress"] = now
@@ -708,9 +738,14 @@ def check_downloads(trigger="schedule"):
             idle_h = (now - e["last_progress"]) / 3600
             e["stalled_hours"], e["idle_hours"] = round(stalled_h, 1), round(idle_h, 1)
             why = None
+            eta_h = slow_eta_hours(e, now)
+            e["eta_hours"] = None if eta_h is None else round(eta_h)
             if d["status"] in ACTIVE and stalled_h >= STALL_HOURS:
                 why = f"running but no progress for {stalled_h:.0f} h"
-            elif idle_h >= NO_PROGRESS_HOURS:
+            elif eta_h is not None and eta_h > SLOW_MAX_ETA_HOURS:
+                pct = 100 * (1 - d["sizeleft"] / d["size"])
+                why = f"too slow: {pct:.0f}% done, about {eta_h / 24:.0f} more days at its pace over the last {SLOW_WINDOW_HOURS:g} h"
+            elif d["status"] != "queued" and idle_h >= NO_PROGRESS_HOURS:
                 why = f"no progress at all for {idle_h:.0f} h ({d['status'] or 'unknown'})"
             if why:
                 removals.append((did, e, why))
@@ -881,8 +916,8 @@ def render_watch():
     w = state.get("watch") or load_watch()
     m = watch_metrics()
     o = [f"""<h3>Download watchdog</h3><p>Every {WATCH_EVERY_MIN} min{' (DRY RUN)' if WATCH_DRY_RUN else ''}: a running download with no
-progress for {STALL_HOURS:g} h, or any download with no progress for {NO_PROGRESS_HOURS:g} h, is removed from qBittorrent and
-blocklisted so Sonarr/Radarr grab another release. Paused downloads are left alone.<br>
+progress for {STALL_HOURS:g} h, or one whose pace over {SLOW_WINDOW_HOURS:g} h means more than {SLOW_MAX_ETA_HOURS:g} h to finish, is removed
+from qBittorrent and blocklisted so Sonarr/Radarr grab another release. Downloads waiting their turn or paused by hand are left alone.<br>
 <b>Last check:</b> {html.escape(m['watchdog_last_check'] or '-')} UTC &middot; active {m['downloads_active']}, waiting {m['downloads_waiting']},
 paused {m['downloads_paused']}, queue idle {m['download_queue_idle_hours']} h, removed (24 h) {m['downloads_removed_24h']}</p>
 <form method="post" action="check"><button>Check downloads now</button></form>"""]
