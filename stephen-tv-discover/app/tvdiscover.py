@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -100,6 +100,7 @@ MOOD_TERMS = {"light": "feel-good", "lighthearted": "feel-good", "light-hearted"
               "twist": "plot twist", "twists": "plot twist", "slow-burn": "slow burn"}
 
 CURRENT_WORDS = {"new", "recent", "current", "currently", "latest", "now", "fresh", "airing"}
+OLDER_WORDS = {"classic", "classics", "old", "older", "retro", "vintage", "nostalgic", "nostalgia"}
 ACCLAIM_WORDS = {"acclaimed", "award-winning", "highly-rated", "top-rated", "best", "great", "critically"}
 SHORT_WORDS = {"miniseries", "mini-series", "limited", "short", "binge", "bingeable", "one-season"}
 
@@ -242,6 +243,110 @@ def movie_cards(results, why=None, hide_library=False, exclude=()):
 
 def iso(d):
     return d.strftime("%Y-%m-%d")
+
+
+# ---------------------------------------------------------------- freshness (newer and still-airing shows first)
+
+def air_info(tid):
+    """(last episode air date, next episode air date) for a show, from Seerr's details (cached 12 h)."""
+    d = safe(seerr, "GET", f"/tv/{tid}", ttl=12 * 3600) or {}
+    nxt = (d.get("nextEpisodeToAir") or {}).get("airDate")
+    last = (d.get("lastEpisodeToAir") or {}).get("airDate") or d.get("lastAirDate")
+    return last or "", nxt or ""
+
+
+def air_infos(results, limit=60):
+    ids = [r.get("id") for r in results[:limit] if r.get("id")]
+    with ThreadPoolExecutor(8) as ex:
+        return dict(zip(ids, ex.map(air_info, ids)))
+
+
+def _days_ago(datestr, today):
+    try:
+        return (today - dt.date.fromisoformat(datestr[:10])).days
+    except (TypeError, ValueError):
+        return None
+
+
+def freshness(r, info=None, today=None):
+    """1.0 for a show that's airing now or premiered recently, down to 0.2 for one last seen a decade ago."""
+    today = today or dt.date.today()
+    last, nxt = info or ("", "")
+    if nxt:
+        return 1.0
+    ages = [a for a in (_days_ago(last, today), _days_ago(r.get("firstAirDate") or "", today)) if a is not None]
+    if not ages:
+        return 0.5
+    age = min(ages)
+    if age < 0 or age <= 200:
+        return 1.0
+    if age <= 400:
+        return 0.85
+    if age <= 3 * 365:
+        return 0.6
+    if age <= 6 * 365:
+        return 0.4
+    if age <= 10 * 365:
+        return 0.28
+    return 0.2
+
+
+def airing_note(info, today=None):
+    today = today or dt.date.today()
+    last, nxt = info or ("", "")
+    if nxt:
+        try:
+            return "Next episode " + dt.date.fromisoformat(nxt[:10]).strftime("%b %-d")
+        except ValueError:
+            return "New episodes coming"
+    a = _days_ago(last, today)
+    if a is not None and 0 <= a <= 45:
+        return "New episode " + dt.date.fromisoformat(last[:10]).strftime("%b %-d")
+    return ""
+
+
+def is_current(r, info, today):
+    """Airing now: an episode scheduled, one in the last ~13 months, or premiered within 2 years / upcoming."""
+    last, nxt = info or ("", "")
+    if nxt:
+        return True
+    a = _days_ago(last, today)
+    if a is not None and a <= 400:
+        return True
+    f = _days_ago(r.get("firstAirDate") or "", today)
+    return f is not None and f <= 730
+
+
+def current_discover(params, page, hide=False):
+    """Shows that are on now: still-running series plus new ones, checked against their last/next episode
+    dates (TMDB's 'Returning Series' status alone includes shows that haven't aired in years)."""
+    today = dt.date.today()
+    pa = {**params, "page": page, "status": params.get("status") or "0"}
+    pb = {**params, "page": page, "firstAirDateGte": iso(today.replace(year=today.year - 2))}
+    with ThreadPoolExecutor(2) as ex:
+        a, b = ex.map(lambda pp: safe(seerr, "GET", "/discover/tv", pp) or {}, (pa, pb))
+    merged, seen = [], set()
+    for r in tv_only((a.get("results") or []) + (b.get("results") or [])):
+        if r.get("id") not in seen:
+            seen.add(r.get("id"))
+            merged.append(r)
+    infos = air_infos(merged, limit=len(merged))
+    keep = [r for r in merged if is_current(r, infos.get(r.get("id")), today)]
+    sort = params.get("sortBy") or "popularity.desc"
+    key = {"popularity.desc": lambda r: -(r.get("popularity") or 0),
+           "vote_average.desc": lambda r: -(r.get("voteAverage") or 0),
+           "vote_count.desc": lambda r: -(r.get("voteCount") or 0),
+           "first_air_date.desc": lambda r: "".join(chr(255 - ord(c)) for c in (r.get("firstAirDate") or "0000"))}
+    keep.sort(key=key.get(sort, key["popularity.desc"]))
+    items = []
+    for r in keep:
+        c = card(r, airing_note(infos.get(r.get("id")), today))
+        if not c["poster"] or (hide and c["status"] in (2, 3, 4, 5)):
+            continue
+        items.append(c)
+    pages = max(a.get("totalPages") or 1, b.get("totalPages") or 1)
+    total = (a.get("totalResults") or 0) + (b.get("totalResults") or 0)
+    return {"items": items, "page": page, "totalPages": pages, "totalResults": total, "approx": True}
 
 
 # ---------------------------------------------------------------- features
@@ -391,10 +496,16 @@ def for_you():
             score[rid] = score.get(rid, 0) + 1.0 + (20 - min(rank, 20)) / 20
             if show_name:
                 because.setdefault(rid, []).append(show_name)
-    ranked = sorted(score, key=lambda i: -score[i])
+    # Newer and still-airing shows first: re-rank the top candidates by how recently they aired.
+    top = sorted(score, key=lambda i: -score[i])[:80]
+    infos = air_infos([by_id[i] for i in top], limit=80)
+    for rid in top:
+        score[rid] *= freshness(by_id[rid], infos.get(rid))
+    ranked = sorted(top, key=lambda i: -score[i])
     items = []
     for rid in ranked:
-        c = card(by_id[rid], "Because you have " + ", ".join(because.get(rid, [])[:2]))
+        note = airing_note(infos.get(rid))
+        c = card(by_id[rid], "Because you have " + ", ".join(because.get(rid, [])[:2]) + (" · " + note if note else ""))
         if c["status"] in (2, 3, 4, 5) or not c["poster"]:
             continue
         items.append(c)
@@ -482,6 +593,13 @@ def discover(q):
     if q.get("keywords"):
         params["keywords"] = q["keywords"]
     hide = q.get("hideLibrary") == "1"
+    recent = q.get("recent") or "any"
+    if not q.get("yearFrom") and not q.get("yearTo"):
+        today = dt.date.today()
+        if recent == "current":
+            return current_discover(params, int(q.get("page") or 1), hide)
+        if recent.isdigit():
+            params["firstAirDateGte"] = iso(today.replace(year=today.year - int(recent)))
     data = seerr("GET", "/discover/tv", params)
     return {"items": cards(data.get("results"), hide_library=hide), "page": data.get("page", 1),
             "totalPages": data.get("totalPages", 1), "totalResults": data.get("totalResults", 0)}
@@ -507,13 +625,11 @@ def search(text, kind="tv"):
     net = network_of_search(text)
     if not net:
         return {"items": cards(data.get("results"))}
-    # A network name: its most popular shows first, then any shows whose title matches.
-    with ThreadPoolExecutor(2) as ex:
-        pages = list(ex.map(lambda pg: safe(seerr, "GET", "/discover/tv",
-                                            {"network": NETWORKS[net], "sortBy": "popularity.desc", "page": pg}),
-                            (1, 2)))
-    results = [r for pg in pages if pg for r in pg.get("results") or []]
-    items = cards(results)
+    # A network name: what's on it now first, then its other popular shows, then title matches.
+    items = current_discover({"network": NETWORKS[net], "sortBy": "popularity.desc"}, 1)["items"]
+    seen = {c["id"] for c in items}
+    older = safe(seerr, "GET", "/discover/tv", {"network": NETWORKS[net], "sortBy": "popularity.desc"}) or {}
+    items += [c for c in cards(older.get("results")) if c["id"] not in seen]
     seen = {c["id"] for c in items}
     items += [c for c in cards(data.get("results")) if c["id"] not in seen]
     name = (safe(seerr, "GET", f"/network/{NETWORKS[net]}", ttl=7 * 86400) or {}).get("name") or net
@@ -594,7 +710,7 @@ def request_show(tid, which):
 def parse_description(text):
     t = " " + text.lower().replace("’", "'") + " "
     out = {"genres": [], "networks": [], "titles": [], "terms": [], "topics": [], "yearFrom": None, "yearTo": None,
-           "current": False, "acclaimed": False, "short": False, "notes": []}
+           "current": False, "older": False, "acclaimed": False, "short": False, "notes": []}
 
     # Shows named in quotes, or after "like", "similar to", "such as", "loved", ...
     titles = re.findall(r"[\"“]([^\"”]{2,60})[\"”]", text)
@@ -670,6 +786,8 @@ def parse_description(text):
             out["terms"].append(MOOD_TERMS[w])
         elif w in CURRENT_WORDS:
             out["current"] = True
+        elif w in OLDER_WORDS:
+            out["older"] = True
         elif w in ACCLAIM_WORDS:
             out["acclaimed"] = True
         elif w in SHORT_WORDS:
@@ -744,6 +862,8 @@ def describe(text, hide_library=False):
 def describe_parsed(p, picks, hide_library):
     today = dt.date.today()
     year_from = p["yearFrom"] or (today.year - 3 if p["current"] else None)
+    # Favour newer shows unless they asked for years or for older/classic ones.
+    prefer_new = not (p["yearFrom"] or p["yearTo"] or p.get("older"))
     year_to = p["yearTo"]
     net_ids = [NETWORKS[k] for k in p["networks"]]
 
@@ -778,6 +898,8 @@ def describe_parsed(p, picks, hide_library):
         base["firstAirDateGte"] = f"{year_from}-01-01"
     if year_to:
         base["firstAirDateLte"] = f"{year_to}-12-31"
+    if prefer_new and not year_from:
+        base["firstAirDateGte"] = iso(today.replace(year=today.year - 8))
     if p["acclaimed"]:
         base["voteAverageGte"] = 7.5
         base["voteCountGte"] = 100
@@ -863,10 +985,19 @@ def describe_parsed(p, picks, hide_library):
             score[rid] *= 0.35
         if 10762 in g and 10762 not in p["genres"]:
             score[rid] *= 0.35
-    ranked = sorted(score, key=lambda i: -score[i])
+    infos = {}
+    if prefer_new:
+        top = sorted(score, key=lambda i: -score[i])[:70]
+        infos = air_infos([by_id[i] for i in top], limit=70)
+        for rid in top:
+            score[rid] *= freshness(by_id[rid], infos.get(rid), today)
+        ranked = sorted(top, key=lambda i: -score[i])
+    else:
+        ranked = sorted(score, key=lambda i: -score[i])
     items, hidden = [], []
     for rid in ranked:
-        c = card(by_id[rid], " · ".join(why.get(rid, [])[:2]))
+        note = airing_note(infos.get(rid), today) if infos else ""
+        c = card(by_id[rid], " · ".join(why.get(rid, [])[:2] + ([note] if note else [])))
         if hide_library and c["status"] in (2, 3, 4, 5):
             if len(hidden) < 8 and len(items) < 20:  # strong matches you already have, named on the page
                 hidden.append(c["name"])

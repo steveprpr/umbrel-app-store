@@ -143,6 +143,7 @@
       <div><div class="note" style="margin-bottom:6px">Genres <label style="display:inline-flex;margin-left:10px"><input type="checkbox" id="genreAny"> match any (instead of all)</label></div><div class="chips" id="fGenres"></div></div>
       <div><div class="note" style="margin-bottom:6px">Streaming on (<span id="regionName"></span>)</div><div class="chips" id="fProviders"></div></div>
       <div class="frow">
+        <label>Show <select id="fRecent"><option value="current" selected>On now (airing or new)</option><option value="1">Premiered in the last year</option><option value="3">Premiered in the last 3 years</option><option value="5">Premiered in the last 5 years</option><option value="any">Any time</option></select></label>
         <label>Network <select id="fNetwork"><option value="">Any</option></select></label>
         <label>First aired <input type="number" id="fFrom" placeholder="from" min="1950" max="2100"> – <input type="number" id="fTo" placeholder="to" min="1950" max="2100"></label>
         <label>Min rating <select id="fRating"><option value="">Any</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option></select></label>
@@ -360,7 +361,7 @@ function browseParams(page) {
   const set = (k, v) => v && p.set(k, v);
   set("genres", onVals($("#fGenres"))); if ($("#genreAny").checked) p.set("genreMode", "any");
   set("providers", onVals($("#fProviders"))); set("network", $("#fNetwork").value);
-  set("yearFrom", $("#fFrom").value); set("yearTo", $("#fTo").value); set("minRating", $("#fRating").value);
+  set("recent", $("#fRecent").value); set("yearFrom", $("#fFrom").value); set("yearTo", $("#fTo").value); set("minRating", $("#fRating").value);
   set("status", $("#fStatus").value); set("lang", $("#fLang").value); if ($("#fHide").checked) p.set("hideLibrary", "1");
   return p;
 }
@@ -375,17 +376,17 @@ async function runBrowse(more) {
     browseTotalPages = r.totalPages;
     if (more) $("#browseGrid").insertAdjacentHTML("beforeend", r.items.map(cardHTML).join(""));
     else fill($("#browseGrid"), r.items, "No shows match these filters.");
-    $("#browseCount").textContent = r.totalResults ? `${r.totalResults.toLocaleString()} shows` : "";
+    $("#browseCount").textContent = r.approx ? "On now: airing or new, most popular first" : (r.totalResults ? `${r.totalResults.toLocaleString()} shows` : "");
     $("#browseMore").hidden = browsePage >= browseTotalPages;
   } catch (e) { $("#browseGrid").innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; }
 }
 $("#browseMore").onclick = () => runBrowse(true);
-["#fNetwork","#fFrom","#fTo","#fRating","#fStatus","#fLang","#fSort","#fHide","#genreAny"].forEach(s => $(s).addEventListener("change", () => runBrowse()));
+["#fRecent","#fNetwork","#fFrom","#fTo","#fRating","#fStatus","#fLang","#fSort","#fHide","#genreAny"].forEach(s => $(s).addEventListener("change", () => runBrowse()));
 document.querySelectorAll("[data-quick]").forEach(c => c.onclick = () => {
   const y = new Date().getFullYear(), q = c.dataset.quick;
   document.querySelectorAll("#fGenres .chip, #fProviders .chip").forEach(x => q === "reset" && x.classList.remove("on"));
   ["#fFrom","#fTo","#fRating","#fStatus","#fNetwork","#fLang"].forEach(s => $(s).value = "");
-  $("#fSort").value = "popularity.desc";
+  $("#fSort").value = "popularity.desc"; $("#fRecent").value = "current";
   if (q === "new") $("#fFrom").value = y;
   if (q === "airing") { $("#fStatus").value = "0"; $("#fFrom").value = y - 3; }
   if (q === "gems") { $("#fFrom").value = y - 2; $("#fRating").value = "8"; $("#fSort").value = "vote_average.desc"; }
