@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -328,17 +328,23 @@ def newness(first, today):
     return 0.3
 
 
-def recency(r, info=None, today=None, date_key="firstAirDate"):
-    """Newness of the series, nudged up when an episode is due or just aired, down when it stopped airing."""
-    today = today or dt.date.today()
-    n = newness(r.get(date_key), today)
+def activity(info, today):
+    """How recently a show had (or will have) an episode: 1.0 within two weeks, down to 0 when none in 13 months."""
     last, nxt = info or ("", "")
-    la = _days_ago(last, today)
-    if nxt or (la is not None and la <= 45):
-        n = min(1.0, n + 0.12)
-    elif la is not None and la > 400:
-        n *= 0.8
-    return n
+    ages = [abs(a) for a in (_days_ago(last, today), _days_ago(nxt, today)) if a is not None]
+    if not ages:
+        return 0.0
+    a = min(ages)
+    for limit, val in ((14, 1.0), (45, 0.9), (120, 0.7), (400, 0.5)):
+        if a <= limit:
+            return val
+    return 0.0
+
+
+def recency(r, info=None, today=None, date_key="firstAirDate"):
+    """The better of: how new the series is, and how recently it had or will have an episode."""
+    today = today or dt.date.today()
+    return max(newness(r.get(date_key), today), activity(info, today))
 
 
 def smart_rank(results, infos=None, today=None, date_key="firstAirDate"):
@@ -347,7 +353,7 @@ def smart_rank(results, infos=None, today=None, date_key="firstAirDate"):
     infos = infos or {}
     top = max([math.log1p(r.get("popularity") or 0) for r in results] or [1]) or 1
     def score(r):
-        return recency(r, infos.get(r.get("id")), today, date_key) ** 1.5 * (math.log1p(r.get("popularity") or 0) / top)
+        return recency(r, infos.get(r.get("id")), today, date_key) ** 3 * (math.log1p(r.get("popularity") or 0) / top)
     return sorted(results, key=lambda r: -score(r))
 
 
@@ -415,11 +421,13 @@ def rows():
     with ThreadPoolExecutor(8) as ex:
         futs = {k: ex.submit(safe, f) for k, f in jobs.items()}
         res = {k: (f.result() or {}).get("results", []) for k, f in futs.items()}
+    infos = air_infos(tv_only(res["trending_day"] + res["trending_week"] + res["trending_week2"] + res["airing"]),
+                      limit=120)
     return [
-        {"title": "Trending today", "items": cards(smart_rank(res["trending_day"]))},
-        {"title": "Trending this week", "items": cards(smart_rank(res["trending_week"] + res["trending_week2"]))},
+        {"title": "Trending today", "items": cards(smart_rank(res["trending_day"], infos))},
+        {"title": "Trending this week", "items": cards(smart_rank(res["trending_week"] + res["trending_week2"], infos))},
         {"title": "New shows (premiered in the last 4 months)", "items": cards(smart_rank(res["new"]))},
-        {"title": "Popular shows still airing (newest first)", "items": cards(smart_rank(res["airing"]))},
+        {"title": "Popular shows still airing (newest first)", "items": cards(smart_rank(res["airing"], infos))},
         {"title": "Best rated from the last year", "items": cards(res["acclaimed"])},
         {"title": "Premiering soon", "items": cards(res["upcoming"])},
     ]
@@ -549,7 +557,7 @@ def for_you():
     top = sorted(score, key=lambda i: -score[i])[:80]
     infos = air_infos([by_id[i] for i in top], limit=80)
     for rid in top:
-        score[rid] *= recency(by_id[rid], infos.get(rid)) ** 1.5
+        score[rid] *= recency(by_id[rid], infos.get(rid)) ** 2
     ranked = sorted(top, key=lambda i: -score[i])
     items = []
     for rid in ranked:
@@ -1046,7 +1054,7 @@ def describe_parsed(p, picks, hide_library):
         top = sorted(score, key=lambda i: -score[i])[:70]
         infos = air_infos([by_id[i] for i in top], limit=70)
         for rid in top:
-            score[rid] *= recency(by_id[rid], infos.get(rid), today) ** 1.5
+            score[rid] *= recency(by_id[rid], infos.get(rid), today) ** 2
         ranked = sorted(top, key=lambda i: -score[i])
     else:
         ranked = sorted(score, key=lambda i: -score[i])

@@ -18,9 +18,9 @@ services:
       - -c
       - >-
         mkdir -p /tmp/app && cd /tmp/app &&
-        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/2289028b48af39898de88292038d41f454ed864c/stephen-tv-discover/app/tvdiscover.py"
-        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/2289028b48af39898de88292038d41f454ed864c/stephen-tv-discover/app/page.html"
-        && printf '%s  tvdiscover.py\n%s  page.html\n' b1b792285fb794e38b1ccf26a39769ab40579ec5ef5f3fa23543c77ec9a6d8b3 fe483d5a8ee566b3a26a11ce941afa6b250cf929445dd5b03c8fb8f1241b4663 | sha256sum -c - >/dev/null;
+        if wget -qO tvdiscover.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/4eacf9f60b061f9ab0eba6a5bb93a0d095f6e500/stephen-tv-discover/app/tvdiscover.py"
+        && wget -qO page.html "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/4eacf9f60b061f9ab0eba6a5bb93a0d095f6e500/stephen-tv-discover/app/page.html"
+        && printf '%s  tvdiscover.py\n%s  page.html\n' b676bcc7356686e6bf53400a2904346cc83c9ce97385bf03f286e07fc0f76e4f fe483d5a8ee566b3a26a11ce941afa6b250cf929445dd5b03c8fb8f1241b4663 | sha256sum -c - >/dev/null;
         then exec python -u /tmp/app/tvdiscover.py;
         else echo "WARN: pinned download failed or hash mismatch; running the installed copy"; exec python -u /app/tvdiscover.py; fi
     environment:
