@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.8"
+VERSION = "0.3.9"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -40,7 +40,7 @@ NETWORKS = {
     "bravo": 74, "usa": 30, "tnt": 41, "tbs": 68, "comedycentral": 47, "adultswim": 80, "cartoon": 56,
     "nick": 13, "mtv": 33, "syfy": 77, "lifetime": 34, "freeform": 1267, "cw": 71, "pbs": 14,
     "animalplanet": 91, "amcplus": 4661, "mgmplus": 922, "crunchyroll": 1112, "youtube": 1436,
-    "acorn": 2697, "hallmark": 384, "discoveryplus": 4353, "food": 53,
+    "acorn": 2697, "hallmark": 384, "discoveryplus": 4353, "food": 143,
 }
 NETWORK_WORDS = {
     "netflix": "netflix", "hbo": "hbo", "max": "max", "apple": "apple", "apple tv": "apple",
