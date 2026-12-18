@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.7"
+VERSION = "0.3.8"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -40,7 +40,7 @@ NETWORKS = {
     "bravo": 74, "usa": 30, "tnt": 41, "tbs": 68, "comedycentral": 47, "adultswim": 80, "cartoon": 56,
     "nick": 13, "mtv": 33, "syfy": 77, "lifetime": 34, "freeform": 1267, "cw": 71, "pbs": 14,
     "animalplanet": 91, "amcplus": 4661, "mgmplus": 922, "crunchyroll": 1112, "youtube": 1436,
-    "acorn": 2697, "hallmark": 384, "discoveryplus": 4353,
+    "acorn": 2697, "hallmark": 384, "discoveryplus": 4353, "food": 53,
 }
 NETWORK_WORDS = {
     "netflix": "netflix", "hbo": "hbo", "max": "max", "apple": "apple", "apple tv": "apple",
@@ -56,13 +56,13 @@ NETWORK_WORDS = {
     "the cw": "cw", "pbs": "pbs", "animal planet": "animalplanet",
     "amc+": "amcplus", "amc plus": "amcplus", "mgm+": "mgmplus", "mgm plus": "mgmplus", "epix": "mgmplus",
     "crunchyroll": "crunchyroll", "youtube premium": "youtube", "youtube red": "youtube", "acorn tv": "acorn",
-    "hallmark": "hallmark", "discovery+": "discoveryplus", "discovery plus": "discoveryplus",
+    "hallmark": "hallmark", "food network": "food", "discovery+": "discoveryplus", "discovery plus": "discoveryplus",
     "hbo max": "max", "prime video": "prime", "amazon prime": "prime", "disney plus": "disney",
     "paramount plus": "paramount", "apple tv plus": "apple", "peacock tv": "peacock",
 }
 # Extra names that only count when they are the whole search ("history", "history shows"), since as a
 # word in a description they usually mean the topic, not the channel.
-NETWORK_SEARCH_ONLY = {"history": "history", "a and e": "ae", "a&e network": "ae", "cw": "cw", "usa": "usa",
+NETWORK_SEARCH_ONLY = {"history": "history", "food": "food", "a and e": "ae", "a&e network": "ae", "cw": "cw", "usa": "usa",
                        "nat geo wild": "natgeo", "discovery": "discovery", "bravo": "bravo",
                        "lifetime": "lifetime", "freeform": "freeform", "nick": "nick", "sci fi": "syfy", "scifi": "syfy"}
 
@@ -573,11 +573,11 @@ def for_you():
 POPULAR_SERVICES = [
     "netflix", "amazonprimevideo", "hulu", "disneyplus", "hbomax|max", "appletvplus|appletv", "peacockpremium",
     "paramountpluspremium|paramountpluswithshowtime|paramountplus", "paramountplusessential", "starz", "mgmplus",
-    "amcplus", "showtime", "britbox", "acorntv", "crunchyroll", "discoveryplus", "shudder", "betplus",
-    "hallmarkplus|hallmarkmovies", "sundancenow", "thecriterionchannel|criterionchannel", "mubi", "pbs",
-    "youtubepremium", "youtubetv", "slingtv", "fubotv", "philo", "tubitv|tubi", "plutotv", "theroku channel|therokuchannel",
-    "freevee|amazonfreevee",
+    "amcplus", "showtime", "britbox", "discoveryplus", "betplus",
+    "hallmarkplus|hallmarkmovies", "pbs", "youtubepremium", "youtubetv", "slingtv",
 ]
+# Cable channels shown as chips next to the streaming services (Stephen's picks); they set the Network filter.
+CHANNEL_CHIPS = ["history", "hgtv", "food", "discovery", "tlc", "ae", "natgeo"]
 
 
 def _norm_provider(name):
@@ -615,6 +615,7 @@ def meta():
         "genres": [{"id": g["id"], "name": g["name"]} for g in genres],
         "networks": sorted(nets, key=lambda n: n["name"].lower()),
         "providers": [{"id": p["id"], "name": p["name"], "logo": p.get("logoPath")} for p in providers],
+        "channels": [n for k in CHANNEL_CHIPS for n in nets if n["key"] == k],
         "region": REGION,
         "seerr": SEERR_PUBLIC_URL,
         "version": VERSION,
