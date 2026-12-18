@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -318,14 +318,11 @@ def is_current(r, info, today):
 
 
 def newness(first, today):
-    """How new a series (or movie) is, by its premiere date: 1.0 for this year's, down to 0.3 for 15+ years old."""
+    """How new a series (or movie) is, by its premiere date: 1.0 this year, halving every 2 years (floor 0.03)."""
     a = _days_ago(first or "", today)
     if a is None:
-        return 0.5
-    for limit, val in ((365, 1.0), (730, 0.85), (4 * 365, 0.65), (8 * 365, 0.5), (15 * 365, 0.38)):
-        if a <= limit:
-            return val
-    return 0.3
+        return 0.3
+    return max(0.03, 0.5 ** (max(a - 180, 0) / 730))
 
 
 def activity(info, today):
@@ -342,9 +339,9 @@ def activity(info, today):
 
 
 def recency(r, info=None, today=None, date_key="firstAirDate"):
-    """The better of: how new the series is, and how recently it had or will have an episode."""
+    """Newest first as a rule: the premiere date decides; a new or upcoming episode only adds a small nudge."""
     today = today or dt.date.today()
-    return max(newness(r.get(date_key), today), activity(info, today))
+    return newness(r.get(date_key), today) + 0.1 * activity(info, today)
 
 
 def smart_rank(results, infos=None, today=None, date_key="firstAirDate"):
@@ -353,7 +350,7 @@ def smart_rank(results, infos=None, today=None, date_key="firstAirDate"):
     infos = infos or {}
     top = max([math.log1p(r.get("popularity") or 0) for r in results] or [1]) or 1
     def score(r):
-        return recency(r, infos.get(r.get("id")), today, date_key) ** 3 * (math.log1p(r.get("popularity") or 0) / top)
+        return recency(r, infos.get(r.get("id")), today, date_key) ** 2 * (math.log1p(r.get("popularity") or 0) / top)
     return sorted(results, key=lambda r: -score(r))
 
 
