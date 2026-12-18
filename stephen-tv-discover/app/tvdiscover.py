@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 PORT = int(os.environ.get("PORT", "8080"))
 SEERR_URL = os.environ.get("SEERR_URL", "http://jellyseerr_server_1:5055").rstrip("/")
 SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/keys/seerr/settings.json")
@@ -317,12 +317,53 @@ def is_current(r, info, today):
     return f is not None and f <= 730
 
 
+def newness(first, today):
+    """How new a series (or movie) is, by its premiere date: 1.0 for this year's, down to 0.3 for 15+ years old."""
+    a = _days_ago(first or "", today)
+    if a is None:
+        return 0.5
+    for limit, val in ((365, 1.0), (730, 0.85), (4 * 365, 0.65), (8 * 365, 0.5), (15 * 365, 0.38)):
+        if a <= limit:
+            return val
+    return 0.3
+
+
+def recency(r, info=None, today=None, date_key="firstAirDate"):
+    """Newness of the series, nudged up when an episode is due or just aired, down when it stopped airing."""
+    today = today or dt.date.today()
+    n = newness(r.get(date_key), today)
+    last, nxt = info or ("", "")
+    la = _days_ago(last, today)
+    if nxt or (la is not None and la <= 45):
+        n = min(1.0, n + 0.12)
+    elif la is not None and la > 400:
+        n *= 0.8
+    return n
+
+
+def smart_rank(results, infos=None, today=None, date_key="firstAirDate"):
+    """'Newest & popular': sort by newness (weighted strongly) times log-scaled popularity."""
+    today = today or dt.date.today()
+    infos = infos or {}
+    top = max([math.log1p(r.get("popularity") or 0) for r in results] or [1]) or 1
+    def score(r):
+        return recency(r, infos.get(r.get("id")), today, date_key) ** 1.5 * (math.log1p(r.get("popularity") or 0) / top)
+    return sorted(results, key=lambda r: -score(r))
+
+
 def current_discover(params, page, hide=False):
     """Shows that are on now: still-running series plus new ones, checked against their last/next episode
     dates (TMDB's 'Returning Series' status alone includes shows that haven't aired in years)."""
     today = dt.date.today()
+    params = {**params}
+    if params.get("sortBy") in (None, "", "smart"):
+        params["sortBy"] = "popularity.desc"
+        want = "smart"
+    else:
+        want = params["sortBy"]
     pa = {**params, "page": page, "status": params.get("status") or "0"}
     pb = {**params, "page": page, "firstAirDateGte": iso(today.replace(year=today.year - 2))}
+    params["sortBy"] = want
     with ThreadPoolExecutor(2) as ex:
         a, b = ex.map(lambda pp: safe(seerr, "GET", "/discover/tv", pp) or {}, (pa, pb))
     merged, seen = [], set()
@@ -332,12 +373,15 @@ def current_discover(params, page, hide=False):
             merged.append(r)
     infos = air_infos(merged, limit=len(merged))
     keep = [r for r in merged if is_current(r, infos.get(r.get("id")), today)]
-    sort = params.get("sortBy") or "popularity.desc"
+    sort = params.get("sortBy") or "smart"
+    if sort == "smart":
+        keep = smart_rank(keep, infos, today)
     key = {"popularity.desc": lambda r: -(r.get("popularity") or 0),
            "vote_average.desc": lambda r: -(r.get("voteAverage") or 0),
            "vote_count.desc": lambda r: -(r.get("voteCount") or 0),
            "first_air_date.desc": lambda r: "".join(chr(255 - ord(c)) for c in (r.get("firstAirDate") or "0000"))}
-    keep.sort(key=key.get(sort, key["popularity.desc"]))
+    if sort != "smart":
+        keep.sort(key=key.get(sort, key["popularity.desc"]))
     items = []
     for r in keep:
         c = card(r, airing_note(infos.get(r.get("id")), today))
@@ -372,10 +416,10 @@ def rows():
         futs = {k: ex.submit(safe, f) for k, f in jobs.items()}
         res = {k: (f.result() or {}).get("results", []) for k, f in futs.items()}
     return [
-        {"title": "Trending today", "items": cards(res["trending_day"])},
-        {"title": "Trending this week", "items": cards(res["trending_week"] + res["trending_week2"])},
-        {"title": "New shows (premiered in the last 4 months)", "items": cards(res["new"])},
-        {"title": "Popular shows still airing", "items": cards(res["airing"])},
+        {"title": "Trending today", "items": cards(smart_rank(res["trending_day"]))},
+        {"title": "Trending this week", "items": cards(smart_rank(res["trending_week"] + res["trending_week2"]))},
+        {"title": "New shows (premiered in the last 4 months)", "items": cards(smart_rank(res["new"]))},
+        {"title": "Popular shows still airing (newest first)", "items": cards(smart_rank(res["airing"]))},
         {"title": "Best rated from the last year", "items": cards(res["acclaimed"])},
         {"title": "Premiering soon", "items": cards(res["upcoming"])},
     ]
@@ -404,8 +448,9 @@ def movie_rows():
         res = {k: (f.result() or {}).get("results", []) for k, f in futs.items()}
     trending = [r for r in res["trending"] if (r.get("releaseDate") or "9999") >= iso(today - dt.timedelta(days=730))]
     return [
-        {"title": "New movies (released in the last 4 months)", "items": movie_cards(res["new"] + res["new2"])},
-        {"title": "Trending this week", "items": movie_cards(trending)},
+        {"title": "New movies (released in the last 4 months)",
+         "items": movie_cards(smart_rank(res["new"] + res["new2"], date_key="releaseDate"))},
+        {"title": "Trending this week", "items": movie_cards(smart_rank(trending, date_key="releaseDate"))},
         {"title": "Popular from earlier this year", "items": movie_cards(res["year"])},
         {"title": "Best rated from the last year", "items": movie_cards(res["acclaimed"])},
         {"title": "Coming soon", "items": movie_cards(res["upcoming"])},
@@ -416,13 +461,17 @@ def movie_browse(q):
     """All movies released in the last N days (default a year), newest or most popular first."""
     today = dt.date.today()
     days = min(max(int(q.get("days") or 365), 30), 3650)
-    params = {"sortBy": q.get("sort") or "popularity.desc", "page": q.get("page") or 1,
+    smart = (q.get("sort") or "smart") == "smart"
+    params = {"sortBy": "popularity.desc" if smart else q["sort"], "page": q.get("page") or 1,
               "primaryReleaseDateGte": iso(today - dt.timedelta(days=days)), "primaryReleaseDateLte": iso(today),
               "voteCountGte": 10}
     if q.get("genres"):
         params["genre"] = q["genres"]
     data = seerr("GET", "/discover/movies", params)
-    return {"items": movie_cards(data.get("results"), hide_library=q.get("hideLibrary") == "1"),
+    results = data.get("results") or []
+    if smart:
+        results = smart_rank(results, date_key="releaseDate")
+    return {"items": movie_cards(results, hide_library=q.get("hideLibrary") == "1"),
             "page": data.get("page", 1), "totalPages": data.get("totalPages", 1),
             "totalResults": data.get("totalResults", 0)}
 
@@ -500,7 +549,7 @@ def for_you():
     top = sorted(score, key=lambda i: -score[i])[:80]
     infos = air_infos([by_id[i] for i in top], limit=80)
     for rid in top:
-        score[rid] *= freshness(by_id[rid], infos.get(rid))
+        score[rid] *= recency(by_id[rid], infos.get(rid)) ** 1.5
     ranked = sorted(top, key=lambda i: -score[i])
     items = []
     for rid in ranked:
@@ -569,7 +618,7 @@ def meta():
 
 def discover(q):
     """Filtered browse. q holds the query-string values from the page."""
-    params = {"sortBy": q.get("sort") or "popularity.desc", "page": q.get("page") or 1}
+    params = {"sortBy": q.get("sort") or "smart", "page": q.get("page") or 1}
     if q.get("genres"):
         params["genre"] = q["genres"].replace(",", "|" if q.get("genreMode") == "any" else ",")
     if q.get("network"):
@@ -600,8 +649,15 @@ def discover(q):
             return current_discover(params, int(q.get("page") or 1), hide)
         if recent.isdigit():
             params["firstAirDateGte"] = iso(today.replace(year=today.year - int(recent)))
+    smart = params["sortBy"] == "smart"
+    if smart:
+        params["sortBy"] = "popularity.desc"
     data = seerr("GET", "/discover/tv", params)
-    return {"items": cards(data.get("results"), hide_library=hide), "page": data.get("page", 1),
+    results = data.get("results") or []
+    if smart:
+        infos = air_infos(results, limit=len(results))
+        results = smart_rank(results, infos)
+    return {"items": cards(results, hide_library=hide), "page": data.get("page", 1),
             "totalPages": data.get("totalPages", 1), "totalResults": data.get("totalResults", 0)}
 
 
@@ -626,10 +682,10 @@ def search(text, kind="tv"):
     if not net:
         return {"items": cards(data.get("results"))}
     # A network name: what's on it now first, then its other popular shows, then title matches.
-    items = current_discover({"network": NETWORKS[net], "sortBy": "popularity.desc"}, 1)["items"]
+    items = current_discover({"network": NETWORKS[net], "sortBy": "smart"}, 1)["items"]
     seen = {c["id"] for c in items}
     older = safe(seerr, "GET", "/discover/tv", {"network": NETWORKS[net], "sortBy": "popularity.desc"}) or {}
-    items += [c for c in cards(older.get("results")) if c["id"] not in seen]
+    items += [c for c in cards(smart_rank(older.get("results") or [])) if c["id"] not in seen]
     seen = {c["id"] for c in items}
     items += [c for c in cards(data.get("results")) if c["id"] not in seen]
     name = (safe(seerr, "GET", f"/network/{NETWORKS[net]}", ttl=7 * 86400) or {}).get("name") or net
@@ -641,7 +697,7 @@ def similar(tid):
         a = ex.submit(safe, seerr, "GET", f"/tv/{tid}/recommendations")
         b = ex.submit(safe, seerr, "GET", f"/tv/{tid}/similar")
         recs, sim = (a.result() or {}).get("results", []), (b.result() or {}).get("results", [])
-    return {"items": cards(recs + sim, exclude={int(tid)})}
+    return {"items": cards(smart_rank(recs + sim), exclude={int(tid)})}
 
 
 def details(tid):
@@ -990,7 +1046,7 @@ def describe_parsed(p, picks, hide_library):
         top = sorted(score, key=lambda i: -score[i])[:70]
         infos = air_infos([by_id[i] for i in top], limit=70)
         for rid in top:
-            score[rid] *= freshness(by_id[rid], infos.get(rid), today)
+            score[rid] *= recency(by_id[rid], infos.get(rid), today) ** 1.5
         ranked = sorted(top, key=lambda i: -score[i])
     else:
         ranked = sorted(score, key=lambda i: -score[i])
