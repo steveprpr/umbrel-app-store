@@ -141,7 +141,7 @@
     <button class="btn ghost" id="fToggle" type="button">Show all filters ▾</button>
     <div class="filters collapsed" id="filters">
       <div><div class="note" style="margin-bottom:6px">Genres <label style="display:inline-flex;margin-left:10px"><input type="checkbox" id="genreAny"> match any (instead of all)</label></div><div class="chips" id="fGenres"></div></div>
-      <div><div class="note" style="margin-bottom:6px">Streaming on (<span id="regionName"></span>)</div><div class="chips" id="fProviders"></div></div>
+      <div><div class="note" style="margin-bottom:6px">Streaming on (<span id="regionName"></span>)</div><div class="chips" id="fProviders"></div><div class="chips" id="fChannels" style="margin-top:6px"></div></div>
       <div class="frow">
         <label>Show <select id="fRecent"><option value="current" selected>On now (airing or new)</option><option value="1">Premiered in the last year</option><option value="3">Premiered in the last 3 years</option><option value="5">Premiered in the last 5 years</option><option value="any">Any time</option></select></label>
         <label>Network <select id="fNetwork"><option value="">Any</option></select></label>
@@ -381,11 +381,19 @@ async function runBrowse(more) {
   } catch (e) { $("#browseGrid").innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; }
 }
 $("#browseMore").onclick = () => runBrowse(true);
+// Channel chips (History, HGTV, Food Network…) are shortcuts for the Network filter.
+const syncChannels = () => $("#fChannels").querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c.dataset.net === $("#fNetwork").value));
+$("#fChannels").addEventListener("click", e => {
+  const c = e.target.closest(".chip"); if (!c) return;
+  $("#fNetwork").value = $("#fNetwork").value === c.dataset.net ? "" : c.dataset.net; syncChannels(); runBrowse();
+});
+$("#fNetwork").addEventListener("change", syncChannels);
 ["#fRecent","#fNetwork","#fFrom","#fTo","#fRating","#fStatus","#fLang","#fSort","#fHide","#genreAny"].forEach(s => $(s).addEventListener("change", () => runBrowse()));
 document.querySelectorAll("[data-quick]").forEach(c => c.onclick = () => {
   const y = new Date().getFullYear(), q = c.dataset.quick;
   document.querySelectorAll("#fGenres .chip, #fProviders .chip").forEach(x => q === "reset" && x.classList.remove("on"));
   ["#fFrom","#fTo","#fRating","#fStatus","#fNetwork","#fLang"].forEach(s => $(s).value = "");
+  syncChannels();
   $("#fSort").value = "smart"; $("#fRecent").value = "current";
   if (q === "new") $("#fFrom").value = y;
   if (q === "airing") { $("#fStatus").value = "0"; $("#fFrom").value = y - 3; }
@@ -473,6 +481,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeShow();
 api("api/meta").then(m => {
   META = m; $("#regionName").textContent = m.region;
   chips($("#fGenres"), m.genres); chips($("#fProviders"), m.providers, true);
+  $("#fChannels").innerHTML = (m.channels || []).map(n => `<span class="chip" data-net="${n.id}">${esc(n.name)}</span>`).join("");
   $("#fNetwork").insertAdjacentHTML("beforeend", m.networks.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join(""));
 }).catch(e => toast("Couldn't load filter lists: " + e.message, 8000));
 show(["now","movies","foryou","browse","describe","requests"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "now");
