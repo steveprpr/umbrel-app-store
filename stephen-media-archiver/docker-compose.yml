@@ -18,8 +18,8 @@ services:
       - sh
       - -c
       - >-
-        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/abf1a92b7d8db6b858caae4b63df764997f6dbe5/stephen-media-archiver/app/archiver.py"
-        && echo "2316c58a432d9c4fb57c97f521925f37c1e16945383e660e578d226ff47d85be  /tmp/archiver.py" | sha256sum -c - >/dev/null;
+        if wget -qO /tmp/archiver.py "https://raw.githubusercontent.com/steveprpr/umbrel-app-store/d1ae5082d75023fc5d4711985fc00ea4b109a394/stephen-media-archiver/app/archiver.py"
+        && echo "2ef731c07894c0a6f13fc035db4a40626bb58d7d46f5b54ad4cccc7e8a91dd7a  /tmp/archiver.py" | sha256sum -c - >/dev/null;
         then exec python -u /tmp/archiver.py;
         else echo "ERROR: pinned download failed or hash mismatch; not starting (retrying)"; sleep 60; exit 1; fi
     environment:
@@ -38,6 +38,8 @@ services:
       - WATCH_EVERY_MIN=30
       - STALL_HOURS=6
       - NO_PROGRESS_HOURS=72
+      - SLOW_WINDOW_HOURS=6
+      - SLOW_MAX_ETA_HOURS=48
       - WATCH_MAX_REMOVALS=10
       - WATCH_DRY_RUN=false
     volumes:

@@ -4,7 +4,7 @@ name: Media Archiver
 tagline: Moves idle movies and shows to the USB archive, keeping watch status
 icon: https://getumbrel.github.io/umbrel-apps-gallery/radarr/icon.svg
 category: media
-version: "0.4.1"
+version: "0.4.2"
 port: 8787
 description: >-
   Nightly job for Stephen's media stack. When the internal drive runs low, it picks
@@ -22,6 +22,7 @@ repo: https://github.com/steveprpr/umbrel-app-store
 support: https://github.com/steveprpr/umbrel-app-store/issues
 gallery: []
 releaseNotes: >-
+  0.4.2: the download watchdog also replaces torrents that are too slow to finish (6 hours at a pace needing more than 2 days), and treats magnets fetching their file list as running. Torrents waiting their turn in qBittorrent's queue are no longer removed after 72 hours.
   0.4.1: when space is needed, archives the oldest titles first (movies by release date, series by when they last aired), then the longest idle; the status page shows a Released column.
   0.4.0: download watchdog. Every 30 minutes, a torrent that is running with no progress for 6 hours, or has made no progress at all for 72 hours, is removed from qBittorrent and blocklisted, and Sonarr/Radarr search for another release. Paused torrents are left alone. New Home Assistant metrics: download_queue_idle_hours, downloads_stalled, downloads_removed_24h.
   0.3.0: live mode (DRY_RUN=false): it now moves files, up to 40 GB a night, only when internal free space drops below 300 GB. No longer falls back to the old installed script if the pinned download fails. New: Sonarr tag rollingN keeps only the newest N episodes of a series (older ones are unmonitored and deleted, except any someone is part-way through).
