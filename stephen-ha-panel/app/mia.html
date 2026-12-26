@@ -33,7 +33,8 @@
   .sw { width: 104px; }
   #clock { font-size: 30px; font-weight: 300; }
   #msg { font-size: 15px; color: #f39a6b; height: 18px; margin-top: 2px; }
-  #dim { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #000; display: none; z-index: 9; }
+  #dim { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #000; display: none; z-index: 9; cursor: pointer; }
+  #dimhint { position: absolute; width: 100%; top: 62%; text-align: center; font-size: 18px; color: #2a2424; }
   #dimclock { position: absolute; width: 100%; top: 44%; text-align: center; font-size: 64px; font-weight: 200; color: #3a3030; }
   .sp { height: 8px; }
   input { font: inherit; font-size: 19px; height: 56px; -webkit-flex: 1; flex: 1; min-width: 0; border: 0; border-radius: 14px; padding: 0 14px; background: #2c2632; color: #f1e9de; -webkit-appearance: none; -webkit-user-select: text; user-select: text; }
@@ -81,7 +82,7 @@
     </div>
   </div>
 </div>
-<div id="dim" onclick="wake()"><div id="dimclock"></div></div>
+<div id="dim" onclick="wake()"><div id="dimclock"></div><div id="dimhint">Tap to wake</div></div>
 <script>
   // ES5 only: the iPad mini 2 runs Safari 12. Plain XHR, no fetch/arrow functions.
   var S = null, busy = false, lastTouch = new Date().getTime();
@@ -167,6 +168,14 @@
   }
   function dim() { $('dim').style.display = 'block'; }
   function wake() { lastTouch = new Date().getTime(); $('dim').style.display = 'none'; refresh(); }
+  // Any touch wakes the night screen. iOS 12 doesn't always send a click to a plain div, so use touch events too.
+  function isDim() { return $('dim').style.display === 'block'; }
+  function touchWake(e) {
+    lastTouch = new Date().getTime();
+    if (isDim()) { wake(); if (e && e.preventDefault) e.preventDefault(); }
+  }
+  $('dim').addEventListener('touchstart', touchWake, false);
+  $('dim').addEventListener('touchend', function (e) { if (e && e.preventDefault) e.preventDefault(); }, false);
   document.addEventListener('touchstart', function () { lastTouch = new Date().getTime(); }, true);
   document.addEventListener('mousedown', function () { lastTouch = new Date().getTime(); }, true);
   clock(); refresh();
