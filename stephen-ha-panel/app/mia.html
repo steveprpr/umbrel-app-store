@@ -85,7 +85,8 @@
 <div id="dim" onclick="wake()"><div id="dimclock"></div><div id="dimhint">Tap to wake</div></div>
 <script>
   // ES5 only: the iPad mini 2 runs Safari 12. Plain XHR, no fetch/arrow functions.
-  var S = null, busy = false, lastTouch = new Date().getTime();
+  var PAGE_V = '__PANEL_VERSION__';
+  var S = null, lastRaw = '', busy = false, lastTouch = new Date().getTime(), reloading = false;
   var LEVELS = [25, 50, 75, 100];
   var TIMES = [['input_datetime.mia_wake_time', 'Wake (weekdays)'], ['input_datetime.mia_weekend_wake_time', 'Wake (weekends)'], ['input_datetime.mia_bedtime', 'Bedtime']];
   function $(id) { return document.getElementById(id); }
@@ -101,9 +102,28 @@
   function msg(t) { $('msg').innerHTML = t || ''; }
   function refresh() {
     xhr('GET', '/api/mia/state?t=' + new Date().getTime(), null, function (code, j) {
-      if (code === 200 && j) { S = j; render(); msg(''); }
+      if (code === 200 && j) {
+        checkVersion(j.v);
+        // Only rebuild the page when something changed: less work for the old iPad over long runs.
+        var raw = JSON.stringify(j);
+        if (raw !== lastRaw) { lastRaw = raw; S = j; render(); }
+        msg('');
+      }
       else { $('status').innerHTML = 'Not connected to Home Assistant'; msg(j && j.error ? j.error : ''); }
     });
+  }
+  // Load a new version only after the server has answered, so a reload never starts
+  // while the server is down (a stuck reload can leave a frozen screen).
+  function checkVersion(v) {
+    if (!v || v === PAGE_V || reloading) return;
+    reloading = true;
+    xhr('GET', '/api/mia/ping?t=' + new Date().getTime(), null, function (code, j) {
+      if (code === 200 && j && j.v === v) location.replace('/?v=' + v);
+      else reloading = false;
+    });
+  }
+  function ping() {
+    xhr('GET', '/api/mia/ping?dim=1&t=' + new Date().getTime(), null, function (code, j) { if (code === 200 && j) checkVersion(j.v); });
   }
   function send(body) {
     if (busy) return;
@@ -181,8 +201,8 @@
   clock(); refresh();
   setInterval(clock, 5000);
   setInterval(function () { if ($('dim').style.display !== 'block') refresh(); }, 5000);
-  // Reload every 6 hours to clear any Safari memory build-up.
-  setTimeout(function () { location.reload(); }, 6 * 60 * 60 * 1000);
+  // While the night screen is up, just check in once a minute (keeps the server aware the iPad is alive).
+  setInterval(function () { if ($('dim').style.display === 'block') ping(); }, 60000);
 </script>
 </body>
 </html>

@@ -24,6 +24,8 @@ GA_SPEAKER = os.environ.get("GA_SPEAKER_NAME", "Den speaker")
 DEFAULT_FAVS = ["Disney songs", "Kids pop hits", "Calm piano"]
 RENDERER_URL = os.environ.get("RENDERER_URL", "http://renderer:5000/")
 PORT = int(os.environ.get("PORT", "8080"))
+VERSION = "0.4.0"
+LAST_SEEN = {}  # client IP -> (unix time, path) of its last request, for /health
 
 LIGHTS = ["light.mia_sun_1", "light.mia_sun_2", "light.mia_sun_3"]
 BOOLEANS = ["input_boolean.mia_sunrise_alarm", "input_boolean.mia_sunset"]
@@ -90,6 +92,7 @@ def state():
         out["running"][eid] = get_state(eid)["state"] == "on"
     s = get_state(SPEAKER)
     a = s["attributes"]
+    out["v"] = VERSION
     out["favs"] = load_favs()
     out["speaker"] = {"state": s["state"], "vol": a.get("volume_level"),
                       "title": a.get("media_title") or a.get("media_artist") or ""}
@@ -217,16 +220,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split("?", 1)[0]
+        if p != "/health":
+            LAST_SEEN[self.client_address[0]] = (time.time(), p)
         try:
             if p in ("/energy", "/energy/"):
                 return self.send(200, read_file("index.html"), "text/html; charset=utf-8")
             if p in ("/", "/mia", "/mia/"):
-                return self.send(200, read_file("mia.html"), "text/html; charset=utf-8")
+                page = read_file("mia.html").replace(b"__PANEL_VERSION__", VERSION.encode())
+                return self.send(200, page, "text/html; charset=utf-8")
+            if p == "/api/mia/ping":
+                return self.send_json(200, {"v": VERSION})
             if p in ("/image.png", "/energy/image.png"):
                 with urllib.request.urlopen(RENDERER_URL, timeout=20) as r:
                     return self.send(200, r.read(), r.headers.get("Content-Type", "image/png"))
             if p == "/health":
-                return self.send_json(200, {"ok": True, "token": bool(token())})
+                now = time.time()
+                seen = {ip: {"ago_s": int(now - t), "path": path} for ip, (t, path) in LAST_SEEN.items()}
+                return self.send_json(200, {"ok": True, "token": bool(token()), "version": VERSION, "clients": seen})
             if p == "/api/mia/state":
                 return self.send_json(200, state())
         except Exception as e:  # noqa: BLE001
