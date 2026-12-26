@@ -21,9 +21,9 @@ services:
       - -c
       - >-
         mkdir -p /tmp/app && cd /tmp/app &&
-        B=https://raw.githubusercontent.com/steveprpr/umbrel-app-store/69e80039d8d3e9287a933f519f51dd6fc968cfc2/stephen-ha-panel/app &&
+        B=https://raw.githubusercontent.com/steveprpr/umbrel-app-store/a403c661e8df2f999c600d7066000153a85ad223/stephen-ha-panel/app &&
         if wget -qO panel.py "$$B/panel.py" && wget -qO mia.html "$$B/mia.html" && wget -qO index.html "$$B/index.html"
-        && printf '%s  panel.py\n%s  mia.html\n%s  index.html\n' defcbcbec8749bb0d894616ddf72618791c8647ff71d474c682c8d0861a03cd6 8d6302ea5d53c7d6d5906184bc41df2ea7e4bd4ac81bf2b309db025568be51c7 3f6585bb105cb0ff2753c04e6c0417f6c97d135e6c1ade5f1b1052e114454c4d | sha256sum -c - >/dev/null;
+        && printf '%s  panel.py\n%s  mia.html\n%s  index.html\n' defcbcbec8749bb0d894616ddf72618791c8647ff71d474c682c8d0861a03cd6 ce61fb463db96c6e44fb9c92cca22cd7781d54c4750bcf69a37cdef7b99c5bf4 3f6585bb105cb0ff2753c04e6c0417f6c97d135e6c1ade5f1b1052e114454c4d | sha256sum -c - >/dev/null;
         then exec python -u /tmp/app/panel.py;
         else echo "WARN: pinned download failed or hash mismatch; running the installed copy"; exec python -u /app/panel.py; fi
     environment:

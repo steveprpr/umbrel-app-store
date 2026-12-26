@@ -4,7 +4,7 @@ name: HA iPad Panel
 tagline: Home Assistant energy panel and Mia's room controls for old iPads
 icon: https://getumbrel.github.io/umbrel-apps-gallery/home-assistant/icon.svg
 category: automation
-version: "0.3.0"
+version: "0.3.1"
 port: 8199
 description: >-
   Two pages that Safari 12 on an iPad mini 2 can run. http://192.168.10.10:8199/ is a touch control page for
@@ -22,7 +22,7 @@ repo: https://github.com/sibbl/hass-lovelace-kindle-screensaver
 support: https://github.com/sibbl/hass-lovelace-kindle-screensaver/issues
 gallery: []
 releaseNotes: >-
-  0.3.0: Mia's page opens at / and gets music search and favourites; the energy page moves to /energy.
+  0.3.1: any touch wakes the night screen on the iPad; adds a "Tap to wake" hint.
 dependencies: []
 path: ""
 defaultUsername: ""
