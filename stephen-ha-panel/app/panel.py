@@ -24,7 +24,7 @@ GA_SPEAKER = os.environ.get("GA_SPEAKER_NAME", "Den speaker")
 DEFAULT_FAVS = ["Disney songs", "Kids pop hits", "Calm piano"]
 RENDERER_URL = os.environ.get("RENDERER_URL", "http://renderer:5000/")
 PORT = int(os.environ.get("PORT", "8080"))
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 LAST_SEEN = {}  # client IP -> (unix time, path) of its last request, for /health
 
 LIGHTS = ["light.mia_sun_1", "light.mia_sun_2", "light.mia_sun_3"]
@@ -221,7 +221,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?", 1)[0]
         if p != "/health":
-            LAST_SEEN[self.client_address[0]] = (time.time(), p)
+            # Behind Umbrel's app proxy, the real client address is in X-Forwarded-For.
+            ip = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+            q = self.path.split("?", 1)[1] if "?" in self.path else ""
+            pv = [x[3:] for x in q.split("&") if x.startswith("pv=")]
+            LAST_SEEN[ip] = (time.time(), p + (" dimmed" if "dim=1" in q else "") + (" page " + pv[0][:10] if pv else ""))
         try:
             if p in ("/energy", "/energy/"):
                 return self.send(200, read_file("index.html"), "text/html; charset=utf-8")

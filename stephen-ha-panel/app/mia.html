@@ -101,7 +101,7 @@
   }
   function msg(t) { $('msg').innerHTML = t || ''; }
   function refresh() {
-    xhr('GET', '/api/mia/state?t=' + new Date().getTime(), null, function (code, j) {
+    xhr('GET', '/api/mia/state?pv=' + PAGE_V + '&t=' + new Date().getTime(), null, function (code, j) {
       if (code === 200 && j) {
         checkVersion(j.v);
         // Only rebuild the page when something changed: less work for the old iPad over long runs.
@@ -123,7 +123,7 @@
     });
   }
   function ping() {
-    xhr('GET', '/api/mia/ping?dim=1&t=' + new Date().getTime(), null, function (code, j) { if (code === 200 && j) checkVersion(j.v); });
+    xhr('GET', '/api/mia/ping?dim=1&pv=' + PAGE_V + '&t=' + new Date().getTime(), null, function (code, j) { if (code === 200 && j) checkVersion(j.v); });
   }
   function send(body) {
     if (busy) return;
